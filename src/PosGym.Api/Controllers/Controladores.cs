@@ -92,7 +92,7 @@ public sealed class ImportacionController(IImportacionService importacion) : Con
 [Route("api/planes")]
 public sealed class PlanesController(IPlanesService planes) : ControllerBase
 {
-    [HttpGet, Authorize(Policy = Politicas.Gimnasio)]
+    [HttpGet, Permiso(P.CobrosCrear, P.CatalogoEditar, P.StockReponer, P.AlumnosVer, P.AlumnosImportar, P.VentasVer, P.InicioVer, P.CajaOperar)]
     public Task<IReadOnlyList<PlanDto>> Listar([FromQuery] bool inactivos, CancellationToken ct) => planes.ListarAsync(inactivos, ct);
 
     [HttpPost, Permiso(P.CatalogoEditar)]
@@ -116,7 +116,7 @@ public sealed class PlanesController(IPlanesService planes) : ControllerBase
 [Route("api/disciplinas")]
 public sealed class DisciplinasController(IDisciplinasService disciplinas) : ControllerBase
 {
-    [HttpGet, Authorize(Policy = Politicas.Gimnasio)]
+    [HttpGet, Permiso(P.CobrosCrear, P.CatalogoEditar, P.StockReponer, P.AlumnosVer, P.AlumnosImportar, P.VentasVer, P.InicioVer, P.CajaOperar)]
     public Task<IReadOnlyList<DisciplinaDto>> Listar([FromQuery] bool inactivas, CancellationToken ct) => disciplinas.ListarAsync(inactivas, ct);
 
     [HttpPost, Permiso(P.CatalogoEditar)]
@@ -140,7 +140,7 @@ public sealed class DisciplinasController(IDisciplinasService disciplinas) : Con
 [Route("api/productos")]
 public sealed class ProductosController(IProductosService productos) : ControllerBase
 {
-    [HttpGet, Authorize(Policy = Politicas.Gimnasio)]
+    [HttpGet, Permiso(P.CobrosCrear, P.CatalogoEditar, P.StockReponer, P.AlumnosVer, P.AlumnosImportar, P.VentasVer, P.InicioVer, P.CajaOperar)]
     public Task<IReadOnlyList<ProductoDto>> Listar([FromQuery] bool inactivos, CancellationToken ct) => productos.ListarAsync(inactivos, ct);
 
     [HttpPost, Permiso(P.CatalogoEditar)]
@@ -206,8 +206,8 @@ public sealed class CobrosController(ICobrosService cobros) : ControllerBase
     [HttpPost, Permiso(P.CobrosCrear)]
     public Task<TicketDto> Cobrar(NuevoCobroDto dto, CancellationToken ct) => cobros.CobrarAsync(dto, ct);
 
-    // Cualquiera del gimnasio que vea un cobro (caja, ficha del alumno, ventas) puede abrir su ticket.
-    [HttpGet("{id:guid}/ticket"), Authorize(Policy = Politicas.Gimnasio)]
+    // Abre el ticket quien trabaja con cobros: cobrar, caja, ventas, anular, facturas o la ficha del alumno.
+    [HttpGet("{id:guid}/ticket"), Permiso(P.CobrosCrear, P.CajaOperar, P.VentasVer, P.CobrosAnular, P.FacturasGestionar, P.AlumnosVer)]
     public Task<TicketDto> Ticket(Guid id, CancellationToken ct) => cobros.TicketAsync(id, ct);
 
     [HttpGet, Permiso(P.CajaOperar, P.VentasVer)]

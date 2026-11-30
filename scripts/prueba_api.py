@@ -247,6 +247,21 @@ verificar(status == 403, "sin alumnos.ver no lista alumnos -> 403")
 pedir("PUT", f"/roles/{rol_ventas['id']}", {"nombre": nombre_rol, "descripcion": "Prueba", "permisos": ["ventas.ver", "alumnos.ver"]}, admin)
 status, _ = pedir("GET", "/alumnos", token=contadora)
 verificar(status == 200, "agregado alumnos.ver al rol: lo puede usar al instante (mismo token)")
+# Lectura protegida: un rol sin nada que ver con cobros ni catálogo no lee tickets ni el catálogo.
+status, _ = pedir("GET", f"/cobros/{ticket['id']}/ticket", token=contadora)
+verificar(status == 200, "con ventas.ver puede abrir un ticket")
+nombre_aj = f"Solo ajustes {uuid_corto()}"
+_, rol_aj = pedir("POST", "/roles", {"nombre": nombre_aj, "descripcion": "Prueba", "permisos": ["ajustes.negocio"]}, admin)
+email_aj = f"ajustes-{uuid_corto()}@posgym.test"
+_, usuario_aj = pedir("POST", "/usuarios", {"nombre": "Solo ajustes", "email": email_aj, "contrasena": CONTRASENA, "rolId": rol_aj["id"]}, admin)
+solo_ajustes = login(email_aj)
+for ruta in ("/planes", "/productos", "/disciplinas", f"/cobros/{ticket['id']}/ticket"):
+    status, _ = pedir("GET", ruta, token=solo_ajustes)
+    verificar(status == 403, f"un rol sin permisos de cobro/catálogo no lee {ruta.split('/')[1]} -> 403")
+status, _ = pedir("GET", "/negocio", token=solo_ajustes)
+verificar(status == 200, "pero sí lo suyo (datos del negocio)")
+pedir("DELETE", f"/usuarios/{usuario_aj['id']}", token=admin)
+pedir("DELETE", f"/roles/{rol_aj['id']}", token=admin)
 # La cajera sin permiso de descuento no puede descontar.
 pedir("PUT", f"/roles/{caja_rol['id']}", {"nombre": "Caja", "descripcion": None, "permisos": ["inicio.ver", "cobros.crear", "caja.operar", "alumnos.ver"]}, admin)
 status, err = pedir("POST", "/cobros", {"lineas": [{"productoId": agua["id"], "cantidad": 1}], "descuento": {"tipo": "Monto", "valor": 1, "motivo": None},

@@ -6,6 +6,8 @@ public enum UnidadDuracion
 {
     Dias,
     Meses,
+    // Clase suelta, pase por día, sesión de prueba: se cobra pero no crea vigencia ni vence.
+    SinDuracion,
 }
 
 // Lo que se vende como membresía: "TRX mensual", "Reto 21 días", "Trimestral"...
@@ -46,7 +48,8 @@ public class Plan : IPerteneceASucursal
         Nombre = Texto.Requerido(nombre, "El nombre del plan", 80);
         Descripcion = Texto.Opcional(descripcion, "La descripción", 200);
         Dinero.ExigirPositivo(precio, "El precio");
-        if (duracionCantidad <= 0) throw new ExcepcionDeNegocio("La duración debe ser mayor a cero.");
+        if (unidad == UnidadDuracion.SinDuracion) duracionCantidad = 0;
+        else if (duracionCantidad <= 0) throw new ExcepcionDeNegocio("La duración debe ser mayor a cero.");
         if (unidad == UnidadDuracion.Dias && duracionCantidad > 730) throw new ExcepcionDeNegocio("La duración en días no puede pasar de 730.");
         if (unidad == UnidadDuracion.Meses && duracionCantidad > 24) throw new ExcepcionDeNegocio("La duración en meses no puede pasar de 24.");
         Precio = Dinero.Redondear(precio);
@@ -93,14 +96,16 @@ public class Plan : IPerteneceASucursal
     }
 
     // Último día de vigencia, inclusive. 1 mes desde el 15/01 vence el 14/02; 21 días desde el 01/03 vence el 21/03.
-    public DateOnly CalcularFin(DateOnly inicio) => DuracionUnidad switch
+    public bool TieneDuracion => DuracionUnidad != UnidadDuracion.SinDuracion;
+
+    public DateOnly CalcularFin(DateOnly inicio) => !TieneDuracion ? throw new ExcepcionDeNegocio($"El plan {Nombre} no tiene duración.") : DuracionUnidad switch
     {
         UnidadDuracion.Meses => inicio.AddMonths(DuracionCantidad).AddDays(-1),
         _ => inicio.AddDays(DuracionCantidad - 1),
     };
 
     // Al revés: si vence ese día, cuándo empezó (para importar vigencias que solo traen la fecha de vencimiento).
-    public DateOnly CalcularInicio(DateOnly fin) => DuracionUnidad switch
+    public DateOnly CalcularInicio(DateOnly fin) => !TieneDuracion ? throw new ExcepcionDeNegocio($"El plan {Nombre} no tiene duración.") : DuracionUnidad switch
     {
         UnidadDuracion.Meses => fin.AddDays(1).AddMonths(-DuracionCantidad),
         _ => fin.AddDays(-(DuracionCantidad - 1)),
@@ -108,6 +113,7 @@ public class Plan : IPerteneceASucursal
 
     public string DuracionTexto => (DuracionCantidad, DuracionUnidad) switch
     {
+        (_, UnidadDuracion.SinDuracion) => "Sin duración",
         (1, UnidadDuracion.Meses) => "1 mes",
         (var n, UnidadDuracion.Meses) => $"{n} meses",
         (1, _) => "1 día",

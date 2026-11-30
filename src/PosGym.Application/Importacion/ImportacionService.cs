@@ -90,6 +90,7 @@ public sealed class ImportacionService(IAppDbContext db, ILectorPlanillas lector
                     if (fila.PlanId is { } planId)
                     {
                         var plan = planes.GetValueOrDefault(planId) ?? throw ExcepcionDeNegocio.NoEncontrado("el plan");
+                        if (!plan.TieneDuracion) throw new ExcepcionDeNegocio($"El plan {plan.Nombre} no tiene duración: no sirve para importar vigencias.");
                         var horario = fila.HorarioId is { } horarioId
                             ? plan.BuscarHorario(horarioId) ?? throw new ExcepcionDeNegocio($"Ese horario no es del plan {plan.Nombre}.")
                             : plan.Horarios.Count == 1 ? plan.Horarios[0] : null;

@@ -152,14 +152,20 @@ public sealed class CobrosService(IAppDbContext db, INumeradorCobros numerador, 
             if (pedida.PlanId is { } planId)
             {
                 var plan = planes.GetValueOrDefault(planId) ?? throw ExcepcionDeNegocio.NoEncontrado("el plan");
-                if (alumno is null) throw new ExcepcionDeNegocio("Para cobrar un plan hay que elegir al alumno.");
+                if (alumno is null && plan.TieneDuracion) throw new ExcepcionDeNegocio("Para cobrar un plan hay que elegir al alumno.");
                 if (pedida.Cantidad != 1) throw new ExcepcionDeNegocio("Un plan se cobra de a uno.");
                 if (!plan.Activo) throw new ExcepcionDeNegocio($"El plan {plan.Nombre} está desactivado.");
                 // Si el plan tiene un solo horario, va ese; si tiene varios, hay que elegir.
                 var horario = pedida.HorarioId is { } horarioId
                     ? plan.BuscarHorario(horarioId) ?? throw new ExcepcionDeNegocio($"Ese horario no es del plan {plan.Nombre}.")
                     : plan.Horarios.Count == 1 ? plan.Horarios[0] : null;
-                var (desde, hasta) = alumno.AplicarMembresia(plan, horario, fecha.Hoy);
+                if (!plan.TieneDuracion)
+                {
+                    // Sin duración: no crea ni mueve ninguna vigencia.
+                    lineas.Add(CobroLinea.DePlanSinVigencia(plan, horario));
+                    continue;
+                }
+                var (desde, hasta) = alumno!.AplicarMembresia(plan, horario, fecha.Hoy);
                 lineas.Add(CobroLinea.DePlan(plan, horario, desde, hasta));
             }
             else
@@ -250,14 +256,14 @@ public sealed class CobrosService(IAppDbContext db, INumeradorCobros numerador, 
                 productos.GetValueOrDefault(linea.ProductoId!.Value)?.DevolverStock(linea.Cantidad);
 
             // Si pagaba una membresía, la vigencia se rehace con los pagos que siguen valiendo.
-            if (cobro.AlumnoId is { } alumnoId && cobro.Lineas.Any(l => l.Tipo == TipoLinea.Plan))
+            if (cobro.AlumnoId is { } alumnoId && cobro.Lineas.Any(l => l.Tipo == TipoLinea.Plan && l.VigenciaDesde != null))
             {
                 var alumno = await db.Alumnos.Include(a => a.Membresias).FirstAsync(a => a.Id == alumnoId, t);
                 // De todas las sucursales: la alumna es compartida y la vigencia se rehace con todo lo que pagó, en cualquier local.
                 var periodos = await db.Cobros.IgnoreQueryFilters(FiltrosDeDatos.TodasLasSucursales).AsNoTracking()
                     .Where(c => c.AlumnoId == alumnoId && !c.Anulado && c.Id != cobro.Id)
                     .SelectMany(c => c.Lineas)
-                    .Where(l => l.Tipo == TipoLinea.Plan)
+                    .Where(l => l.Tipo == TipoLinea.Plan && l.VigenciaDesde != null)
                     .Select(l => new { l.DisciplinaId, l.PlanId, l.Descripcion, l.HorarioId, l.HorarioTexto, l.VigenciaDesde, l.VigenciaHasta })
                     .ToListAsync(t);
                 var importados = await db.PeriodosImportados.AsNoTracking().Where(p => p.AlumnoId == alumnoId).ToListAsync(t);

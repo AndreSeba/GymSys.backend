@@ -132,6 +132,23 @@ status, _ = pedir("PUT", f"/cobros/{ticket['id']}/factura", {"numeroFactura": "F
 _, pendientes = pedir("GET", "/cobros/pendientes-factura", token=admin)
 verificar(status == 204 and not any(p["id"] == ticket["id"] for p in pendientes), "al anotar el número sale de pendientes")
 
+print("5a2. Planes sin duración (clase suelta, pase por día)")
+status, sd = pedir("POST", "/planes", {"nombre": "Clase suelta", "descripcion": None, "precio": 40, "duracionCantidad": 0, "duracionUnidad": "SinDuracion", "disciplinaId": None, "horarios": []}, admin)
+verificar(status in (200, 201) and sd["duracionUnidad"] == "SinDuracion" and sd["duracionTexto"] == "Sin duración", "se crea un plan sin duración")
+status, _ = pedir("POST", "/planes", {"nombre": "Mal", "descripcion": None, "precio": 40, "duracionCantidad": 0, "duracionUnidad": "Meses", "disciplinaId": None, "horarios": []}, admin)
+verificar(status == 400, "un plan con duración sigue exigiendo cantidad > 0 -> 400")
+status, t_sd = pedir("POST", "/cobros", {"lineas": [{"planId": sd["id"]}], "pagos": [{"medio": "Efectivo", "monto": 40}]}, cajera)
+verificar(status == 200 and t_sd["lineas"][0]["vigenciaDesde"] is None and t_sd["alumno"] is None, "se cobra sin alumno y sin vigencia")
+_, det_antes = pedir("GET", f"/alumnos/{nuevo['id']}", token=cajera)
+status, t_sd2 = pedir("POST", "/cobros", {"alumnoId": nuevo["id"], "lineas": [{"planId": sd["id"]}], "pagos": [{"medio": "Efectivo", "monto": 40}]}, cajera)
+_, det_desp = pedir("GET", f"/alumnos/{nuevo['id']}", token=cajera)
+verificar(status == 200 and det_desp["alumno"]["vigenteHasta"] == det_antes["alumno"]["vigenteHasta"], "cobrarlo a una alumna no mueve su vigencia")
+status, _ = pedir("PUT", f"/cobros/{t_sd2['id']}/anular", {"motivo": "Prueba"}, admin)
+_, det_anul = pedir("GET", f"/alumnos/{nuevo['id']}", token=cajera)
+verificar(status == 200 and det_anul["alumno"]["vigenteHasta"] == det_antes["alumno"]["vigenteHasta"], "anularlo tampoco toca su vigencia")
+status, _ = pedir("PUT", f"/cobros/{t_sd['id']}/anular", {"motivo": "Prueba"}, admin)
+verificar(status == 200, "se anula el cobro sin alumno")
+
 print("5b. Stock, categorías y foto")
 # Prepara sus propias condiciones (no depende de cómo vinieron los datos demo).
 _, productos = pedir("GET", "/productos", token=cajera)

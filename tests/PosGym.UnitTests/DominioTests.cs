@@ -19,6 +19,21 @@ public class PlanTests
     [Fact]
     public void Crear_RechazaPrecioCero()
         => Assert.Throws<ExcepcionDeNegocio>(() => Plan.Crear("Plan", null, 0, 1, UnidadDuracion.Meses));
+
+    [Fact]
+    public void SinDuracion_NoPideCantidad_NoCalculaVigencia_YSeCopia()
+    {
+        var plan = Plan.Crear("Clase suelta", null, 40, 0, UnidadDuracion.SinDuracion);
+        Assert.False(plan.TieneDuracion);
+        Assert.Equal("Sin duración", plan.DuracionTexto);
+        Assert.Throws<ExcepcionDeNegocio>(() => plan.CalcularFin(new DateOnly(2026, 11, 30)));
+        var copia = plan.Copiar(null);
+        Assert.False(copia.TieneDuracion);
+    }
+
+    [Fact]
+    public void ConDuracion_SigueExigiendoCantidadMayorACero()
+        => Assert.Throws<ExcepcionDeNegocio>(() => Plan.Crear("Mensual", null, 300, 0, UnidadDuracion.Meses));
 }
 
 public class AlumnoTests
@@ -86,6 +101,17 @@ public class CobroTests
 
     private static Cobro Cobrar(TurnoCaja turno, IReadOnlyCollection<CobroLinea> lineas, Descuento? descuento, params (MedioDePago, decimal)[] pagos)
         => Cobro.Crear(1, turno, Guid.NewGuid(), "Caja", null, lineas, descuento, pagos, null, Ahora);
+
+    [Fact]
+    public void PlanSinDuracion_SeCobraSinAlumno_YNoTieneVigencia()
+    {
+        var plan = Plan.Crear("Clase suelta", null, 40, 0, UnidadDuracion.SinDuracion);
+        var linea = CobroLinea.DePlanSinVigencia(plan, null);
+        var cobro = Cobrar(TurnoAbierto(), [linea], null, (MedioDePago.Efectivo, 40));
+        Assert.Equal(40, cobro.Total);
+        Assert.Null(linea.VigenciaDesde);
+        Assert.Null(linea.VigenciaHasta);
+    }
 
     [Fact]
     public void DescuentoPorcentaje_YPagoMixto()

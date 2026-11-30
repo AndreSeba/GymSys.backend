@@ -78,7 +78,7 @@ public class Cobro : IPerteneceASucursal
     {
         if (!turno.EstaAbierto) throw ExcepcionDeNegocio.Conflicto("La caja está cerrada. Ábrela para poder cobrar.");
         if (lineas.Count == 0) throw new ExcepcionDeNegocio("Agrega al menos un plan o producto.");
-        if (lineas.Any(l => l.Tipo == TipoLinea.Plan) && alumno is null)
+        if (lineas.Any(l => l.Tipo == TipoLinea.Plan && l.VigenciaDesde is not null) && alumno is null)
             throw new ExcepcionDeNegocio("Para cobrar un plan hay que elegir al alumno.");
 
         var cobro = new Cobro
@@ -214,6 +214,24 @@ public class CobroLinea
             Subtotal = plan.Precio,
             VigenciaDesde = desde,
             VigenciaHasta = hasta,
+        };
+    }
+
+    // Un plan sin duración (clase suelta, pase por día): se cobra como un plan pero no cubre ningún periodo.
+    public static CobroLinea DePlanSinVigencia(Plan plan, Horario? horario)
+    {
+        if (!plan.Activo) throw new ExcepcionDeNegocio($"El plan {plan.Nombre} está desactivado.");
+        return new CobroLinea
+        {
+            Tipo = TipoLinea.Plan,
+            PlanId = plan.Id,
+            DisciplinaId = plan.DisciplinaId,
+            HorarioId = horario?.Id,
+            HorarioTexto = horario?.Texto,
+            Descripcion = plan.Nombre,
+            Cantidad = 1,
+            PrecioUnitario = plan.Precio,
+            Subtotal = plan.Precio,
         };
     }
 

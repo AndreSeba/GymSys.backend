@@ -1,0 +1,11 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/PosGym.Api/PosGym.Api.csproj" />
+    <Project Path="src/PosGym.Application/PosGym.Application.csproj" />
+    <Project Path="src/PosGym.Domain/PosGym.Domain.csproj" />
+    <Project Path="src/PosGym.Infrastructure/PosGym.Infrastructure.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/PosGym.UnitTests/PosGym.UnitTests.csproj" />
+  </Folder>
+</Solution>

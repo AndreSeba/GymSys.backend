@@ -1,0 +1,345 @@
+using PosGym.Application.Abstracciones;
+using PosGym.Domain.Comun;
+using PosGym.Domain.Entidades;
+using Microsoft.EntityFrameworkCore;
+
+namespace PosGym.Application.Cobros;
+
+public sealed record LineaNuevaDto(Guid? PlanId, Guid? ProductoId, int Cantidad = 1, Guid? HorarioId = null);
+
+public sealed record PagoDto(MedioDePago Medio, decimal Monto);
+
+public sealed record DescuentoDto(TipoDescuento Tipo, decimal Valor, string? Motivo);
+
+public sealed record FacturaDto(string? RazonSocial, string? Nit);
+
+public sealed record NuevoCobroDto(
+    Guid? AlumnoId,
+    IReadOnlyList<LineaNuevaDto> Lineas,
+    DescuentoDto? Descuento,
+    IReadOnlyList<PagoDto> Pagos,
+    FacturaDto? Factura);
+
+public sealed record TicketLineaDto(string Descripcion, int Cantidad, decimal PrecioUnitario, decimal Subtotal, DateOnly? VigenciaDesde, DateOnly? VigenciaHasta, string? Horario);
+
+public sealed record TicketDto(
+    Guid Id,
+    int Numero,
+    DateTimeOffset Fecha,
+    string Cajero,
+    string? Alumno,
+    IReadOnlyList<TicketLineaDto> Lineas,
+    decimal Subtotal,
+    decimal Descuento,
+    string? DescuentoMotivo,
+    decimal Total,
+    IReadOnlyList<PagoDto> Pagos,
+    bool RequiereFactura,
+    string? FacturaRazonSocial,
+    string? FacturaNit,
+    string? NumeroFactura,
+    TicketGimnasioDto Gimnasio,
+    bool Anulado,
+    string? MotivoAnulacion,
+    string? AnuladoPor,
+    bool SePuedeAnular,
+    string? AlumnoTelefono = null);
+
+// Direccion y Telefono son los de la sucursal donde se cobró (si no los tiene, los del gimnasio).
+public sealed record TicketGimnasioDto(string Nombre, string? Nit, string? Direccion, string? Telefono, string? EncabezadoTicket, string? PieTicket, int AnchoMm, bool MostrarVigencia, string? Sucursal = null);
+
+// Historial de ventas (módulo Ventas): filtros y totales del periodo.
+public sealed record FiltroVentasDto(DateOnly? Desde, DateOnly? Hasta, MedioDePago? Medio, string? Estado, string? Texto);
+
+public sealed record TotalesVentasDto(decimal Efectivo, decimal Qr, decimal Tarjeta, decimal Total, int Cobros, int Anulados, decimal Descuentos);
+
+public sealed record HistorialVentasDto(DateOnly Desde, DateOnly Hasta, TotalesVentasDto Totales, IReadOnlyList<CobroResumenDto> Cobros);
+
+public sealed record CobroResumenDto(Guid Id, int Numero, DateTimeOffset Fecha, string? Alumno, string Detalle, decimal Total, string Medios, string Cajero, bool RequiereFactura, string? NumeroFactura, bool Anulado, bool SePuedeAnular, string? Sucursal = null);
+
+// Un cobro completo, para la ficha del alumno (tablas de membresías, productos y pagos).
+public sealed record CobroDetalleDto(
+    Guid Id,
+    int Numero,
+    DateTimeOffset Fecha,
+    string Cajero,
+    IReadOnlyList<TicketLineaDto> Lineas,
+    decimal Subtotal,
+    decimal Descuento,
+    string? DescuentoMotivo,
+    decimal Total,
+    IReadOnlyList<PagoDto> Pagos,
+    bool RequiereFactura,
+    string? NumeroFactura,
+    bool Anulado,
+    string? MotivoAnulacion,
+    bool SePuedeAnular,
+    string? Sucursal = null);
+
+public sealed record AnularCobroDto(string Motivo);
+
+public sealed record PendienteFacturaDto(Guid Id, int Numero, DateTimeOffset Fecha, string? Alumno, string RazonSocial, string Nit, string Detalle, decimal Total);
+
+public sealed record RegistrarFacturaDto(string NumeroFactura);
+
+public interface ICobrosService
+{
+    Task<TicketDto> CobrarAsync(NuevoCobroDto dto, CancellationToken ct);
+    Task<TicketDto> TicketAsync(Guid id, CancellationToken ct);
+    Task<IReadOnlyList<CobroResumenDto>> DelDiaAsync(DateOnly? dia, CancellationToken ct);
+    Task<IReadOnlyList<PendienteFacturaDto>> PendientesDeFacturaAsync(CancellationToken ct);
+    Task RegistrarFacturaAsync(Guid id, RegistrarFacturaDto dto, CancellationToken ct);
+    Task<TicketDto> AnularAsync(Guid id, AnularCobroDto dto, CancellationToken ct);
+    Task<HistorialVentasDto> HistorialAsync(FiltroVentasDto filtro, CancellationToken ct);
+}
+
+public sealed class CobrosService(IAppDbContext db, INumeradorCobros numerador, ISesionActual sesion, IFechaLocal fecha) : ICobrosService
+{
+    public async Task<TicketDto> CobrarAsync(NuevoCobroDto dto, CancellationToken ct)
+    {
+        var sucursalId = sesion.ExigirSucursal();
+        var usuarioId = sesion.ExigirUsuario();
+        if (dto.Descuento is { Valor: > 0 }) sesion.ExigirPermiso(Permisos.CobrosDescuento, "aplicar descuentos");
+
+        var cobroId = await db.EnTransaccionAsync(async t =>
+        {
+            var turnoId = await db.TurnosCaja.Where(x => x.CerradoEn == null).Select(x => (Guid?)x.Id).FirstOrDefaultAsync(t)
+                ?? throw ExcepcionDeNegocio.Conflicto("La caja está cerrada. Ábrela para poder cobrar.");
+            // Si en este momento alguien está cerrando la caja, el cobro espera; después lee el turno ya cerrado
+            // y Cobro.Crear lo rechaza.
+            await db.BloquearTurnoAsync(turnoId, t);
+            var turno = await db.TurnosCaja.FirstAsync(x => x.Id == turnoId, t);
+
+            var alumno = dto.AlumnoId is { } alumnoId
+                ? await db.Alumnos.Include(a => a.Membresias).FirstOrDefaultAsync(a => a.Id == alumnoId, t) ?? throw ExcepcionDeNegocio.NoEncontrado("el alumno")
+                : null;
+
+            var lineas = await ArmarLineasAsync(dto.Lineas ?? [], alumno, t);
+            var numero = await numerador.SiguienteAsync(sucursalId, t);
+
+            var cobro = Cobro.Crear(
+                numero, turno, usuarioId, sesion.Nombre, alumno, lineas,
+                dto.Descuento is { } d ? new Descuento(d.Tipo, d.Valor, d.Motivo) : null,
+                (dto.Pagos ?? []).Select(p => (p.Medio, p.Monto)).ToList(),
+                dto.Factura is { } f ? new DatosFactura(f.RazonSocial, f.Nit) : null,
+                fecha.Ahora);
+
+            db.Cobros.Add(cobro);
+            await db.SaveChangesAsync(t);
+            return cobro.Id;
+        }, ct);
+
+        return await TicketAsync(cobroId, ct);
+    }
+
+    // Arma las líneas en el orden recibido. Las de plan renuevan la membresía del alumno en esa disciplina
+    // (si paga dos planes seguidos de la misma disciplina, el segundo empieza cuando termina el primero).
+    private async Task<List<CobroLinea>> ArmarLineasAsync(IReadOnlyList<LineaNuevaDto> pedidas, Alumno? alumno, CancellationToken ct)
+    {
+        if (pedidas.Count > 50) throw new ExcepcionDeNegocio("Demasiadas líneas en un solo cobro.");
+
+        var planIds = pedidas.Where(l => l.PlanId is not null).Select(l => l.PlanId!.Value).Distinct().ToList();
+        var productoIds = pedidas.Where(l => l.ProductoId is not null).Select(l => l.ProductoId!.Value).Distinct().ToList();
+        var planes = await db.Planes.Include(p => p.Horarios).Where(p => planIds.Contains(p.Id)).ToDictionaryAsync(p => p.Id, ct);
+        var productos = await db.Productos.Where(p => productoIds.Contains(p.Id)).ToDictionaryAsync(p => p.Id, ct);
+
+        var lineas = new List<CobroLinea>(pedidas.Count);
+        foreach (var pedida in pedidas)
+        {
+            if ((pedida.PlanId is null) == (pedida.ProductoId is null))
+                throw new ExcepcionDeNegocio("Cada línea es un plan o un producto.");
+
+            if (pedida.PlanId is { } planId)
+            {
+                var plan = planes.GetValueOrDefault(planId) ?? throw ExcepcionDeNegocio.NoEncontrado("el plan");
+                if (alumno is null) throw new ExcepcionDeNegocio("Para cobrar un plan hay que elegir al alumno.");
+                if (pedida.Cantidad != 1) throw new ExcepcionDeNegocio("Un plan se cobra de a uno.");
+                if (!plan.Activo) throw new ExcepcionDeNegocio($"El plan {plan.Nombre} está desactivado.");
+                // Si el plan tiene un solo horario, va ese; si tiene varios, hay que elegir.
+                var horario = pedida.HorarioId is { } horarioId
+                    ? plan.BuscarHorario(horarioId) ?? throw new ExcepcionDeNegocio($"Ese horario no es del plan {plan.Nombre}.")
+                    : plan.Horarios.Count == 1 ? plan.Horarios[0] : null;
+                var (desde, hasta) = alumno.AplicarMembresia(plan, horario, fecha.Hoy);
+                lineas.Add(CobroLinea.DePlan(plan, horario, desde, hasta));
+            }
+            else
+            {
+                var producto = productos.GetValueOrDefault(pedida.ProductoId!.Value) ?? throw ExcepcionDeNegocio.NoEncontrado("el producto");
+                lineas.Add(CobroLinea.DeProducto(producto, pedida.Cantidad));
+                // Si el cobro falla después, la transacción revierte también el stock.
+                producto.DescontarStock(pedida.Cantidad);
+            }
+        }
+        return lineas;
+    }
+
+    public async Task<TicketDto> TicketAsync(Guid id, CancellationToken ct)
+    {
+        var cobro = await db.Cobros.AsNoTracking().Include(c => c.Lineas).Include(c => c.Pagos)
+            .FirstOrDefaultAsync(c => c.Id == id, ct) ?? throw ExcepcionDeNegocio.NoEncontrado("el cobro");
+        var gimnasio = await db.Gimnasios.AsNoTracking().FirstAsync(g => g.Id == cobro.GimnasioId, ct);
+        var sucursal = await db.Sucursales.AsNoTracking().FirstAsync(s => s.Id == cobro.SucursalId, ct);
+        // El nombre de la sucursal solo sale en el ticket si el gimnasio tiene más de una.
+        var variasSucursales = await db.Sucursales.CountAsync(ct) > 1;
+        var turnoAbierto = await TurnoAbiertoAsync(ct);
+        var alumnoTelefono = cobro.AlumnoId is { } alumnoId
+            ? await db.Alumnos.AsNoTracking().Where(a => a.Id == alumnoId).Select(a => a.Telefono).FirstOrDefaultAsync(ct)
+            : null;
+
+        return new TicketDto(
+            cobro.Id, cobro.Numero, cobro.Fecha, cobro.UsuarioNombre, cobro.AlumnoNombre,
+            cobro.Lineas.OrderBy(l => l.Orden).ThenBy(l => l.Id).Select(l => new TicketLineaDto(l.Descripcion, l.Cantidad, l.PrecioUnitario, l.Subtotal, l.VigenciaDesde, l.VigenciaHasta, l.HorarioTexto)).ToList(),
+            cobro.Subtotal, cobro.DescuentoMonto, cobro.DescuentoMotivo, cobro.Total,
+            cobro.Pagos.OrderBy(p => p.Medio).Select(p => new PagoDto(p.Medio, p.Monto)).ToList(),
+            cobro.RequiereFactura, cobro.FacturaRazonSocial, cobro.FacturaNit, cobro.NumeroFactura,
+            new TicketGimnasioDto(gimnasio.Nombre, gimnasio.Nit, sucursal.Direccion ?? gimnasio.Direccion, sucursal.Telefono ?? gimnasio.Telefono, gimnasio.EncabezadoTicket, gimnasio.PieTicket, gimnasio.AnchoTicketMm, gimnasio.MostrarVigenciaEnTicket, variasSucursales ? sucursal.Nombre : null),
+            cobro.Anulado, cobro.MotivoAnulacion, cobro.AnuladoPorNombre, cobro.SePuedeAnular(turnoAbierto),
+            alumnoTelefono);
+    }
+
+    public async Task<IReadOnlyList<CobroResumenDto>> DelDiaAsync(DateOnly? dia, CancellationToken ct)
+    {
+        var (desde, hasta) = fecha.RangoDelDia(dia ?? fecha.Hoy);
+        var cobros = await db.Cobros.AsNoTracking().Include(c => c.Lineas).Include(c => c.Pagos)
+            .Where(c => c.Fecha >= desde && c.Fecha < hasta)
+            .OrderByDescending(c => c.Fecha).ThenByDescending(c => c.Numero)
+            .ToListAsync(ct);
+        var turnoAbierto = await TurnoAbiertoAsync(ct);
+        var sucursales = await NombresSucursalesAsync(ct);
+
+        return cobros.Select(c => new CobroResumenDto(
+            c.Id, c.Numero, c.Fecha, c.AlumnoNombre, Detalle(c), c.Total,
+            string.Join(" + ", c.Pagos.OrderBy(p => p.Medio).Select(p => NombreMedio(p.Medio))),
+            c.UsuarioNombre, c.RequiereFactura, c.NumeroFactura, c.Anulado, c.SePuedeAnular(turnoAbierto), sucursales.GetValueOrDefault(c.SucursalId))).ToList();
+    }
+
+    public async Task<IReadOnlyList<PendienteFacturaDto>> PendientesDeFacturaAsync(CancellationToken ct)
+    {
+        var cobros = await db.Cobros.AsNoTracking().Include(c => c.Lineas)
+            .Where(c => c.RequiereFactura && c.NumeroFactura == null && !c.Anulado)
+            .OrderBy(c => c.Numero)
+            .ToListAsync(ct);
+        return cobros.Select(c => new PendienteFacturaDto(c.Id, c.Numero, c.Fecha, c.AlumnoNombre, c.FacturaRazonSocial!, c.FacturaNit!, Detalle(c), c.Total)).ToList();
+    }
+
+    public async Task RegistrarFacturaAsync(Guid id, RegistrarFacturaDto dto, CancellationToken ct)
+    {
+        var cobro = await db.Cobros.FirstOrDefaultAsync(c => c.Id == id, ct) ?? throw ExcepcionDeNegocio.NoEncontrado("el cobro");
+        cobro.RegistrarFacturaExterna(dto.NumeroFactura, fecha.Ahora);
+        await db.SaveChangesAsync(ct);
+    }
+
+    public async Task<TicketDto> AnularAsync(Guid id, AnularCobroDto dto, CancellationToken ct)
+    {
+        sesion.ExigirSucursal();
+        await db.EnTransaccionAsync(async t =>
+        {
+            // Mismo candado que cobrar y cerrar caja: nadie cierra el turno mientras se anula.
+            var turnoId = await db.TurnosCaja.Where(x => x.CerradoEn == null).Select(x => (Guid?)x.Id).FirstOrDefaultAsync(t);
+            if (turnoId is { } idTurno) await db.BloquearTurnoAsync(idTurno, t);
+            var turno = turnoId is { } idT ? await db.TurnosCaja.FirstAsync(x => x.Id == idT, t) : null;
+
+            var cobro = await db.Cobros.Include(c => c.Lineas).FirstOrDefaultAsync(c => c.Id == id, t)
+                ?? throw ExcepcionDeNegocio.NoEncontrado("el cobro");
+            cobro.Anular(turno, dto.Motivo, sesion.Nombre, fecha.Ahora);
+
+            // Lo vendido vuelve al stock.
+            var productoIds = cobro.Lineas.Where(l => l.ProductoId is not null).Select(l => l.ProductoId!.Value).ToList();
+            var productos = await db.Productos.Where(p => productoIds.Contains(p.Id)).ToDictionaryAsync(p => p.Id, t);
+            foreach (var linea in cobro.Lineas.Where(l => l.ProductoId is not null))
+                productos.GetValueOrDefault(linea.ProductoId!.Value)?.DevolverStock(linea.Cantidad);
+
+            // Si pagaba una membresía, la vigencia se rehace con los pagos que siguen valiendo.
+            if (cobro.AlumnoId is { } alumnoId && cobro.Lineas.Any(l => l.Tipo == TipoLinea.Plan))
+            {
+                var alumno = await db.Alumnos.Include(a => a.Membresias).FirstAsync(a => a.Id == alumnoId, t);
+                // De todas las sucursales: la alumna es compartida y la vigencia se rehace con todo lo que pagó, en cualquier local.
+                var periodos = await db.Cobros.IgnoreQueryFilters(FiltrosDeDatos.TodasLasSucursales).AsNoTracking()
+                    .Where(c => c.AlumnoId == alumnoId && !c.Anulado && c.Id != cobro.Id)
+                    .SelectMany(c => c.Lineas)
+                    .Where(l => l.Tipo == TipoLinea.Plan)
+                    .Select(l => new { l.DisciplinaId, l.PlanId, l.Descripcion, l.HorarioId, l.HorarioTexto, l.VigenciaDesde, l.VigenciaHasta })
+                    .ToListAsync(t);
+                var importados = await db.PeriodosImportados.AsNoTracking().Where(p => p.AlumnoId == alumnoId).ToListAsync(t);
+                alumno.RecalcularMembresia(periodos
+                    .Select(p => new PeriodoPagado(p.DisciplinaId, p.PlanId, p.Descripcion, p.HorarioId, p.HorarioTexto, p.VigenciaDesde!.Value, p.VigenciaHasta!.Value))
+                    .Concat(importados.Select(p => p.ComoPeriodo()))
+                    .ToList());
+            }
+
+            await db.SaveChangesAsync(t);
+            return true;
+        }, ct);
+        return await TicketAsync(id, ct);
+    }
+
+    public const int MaximoDiasHistorial = 366;
+    public const int MaximoCobrosHistorial = 3000;
+
+    public async Task<HistorialVentasDto> HistorialAsync(FiltroVentasDto filtro, CancellationToken ct)
+    {
+        var hasta = filtro.Hasta ?? fecha.Hoy;
+        var desde = filtro.Desde ?? new DateOnly(hasta.Year, hasta.Month, 1);
+        if (desde > hasta) throw new ExcepcionDeNegocio("La fecha 'desde' es posterior a 'hasta'.");
+        if (hasta.DayNumber - desde.DayNumber > MaximoDiasHistorial) throw new ExcepcionDeNegocio("Elige un periodo de hasta un año.");
+
+        var (inicio, _) = fecha.RangoDelDia(desde);
+        var (_, fin) = fecha.RangoDelDia(hasta);
+        var consulta = db.Cobros.AsNoTracking().Include(c => c.Lineas).Include(c => c.Pagos)
+            .Where(c => c.Fecha >= inicio && c.Fecha < fin);
+
+        consulta = filtro.Estado switch
+        {
+            "anulados" => consulta.Where(c => c.Anulado),
+            "todos" => consulta,
+            _ => consulta.Where(c => !c.Anulado),
+        };
+        if (filtro.Medio is { } medio) consulta = consulta.Where(c => c.Pagos.Any(p => p.Medio == medio));
+        if (!string.IsNullOrWhiteSpace(filtro.Texto))
+        {
+            var t = filtro.Texto.Trim().ToLower();
+            var numero = int.TryParse(t, out var n) ? n : -1;
+            consulta = consulta.Where(c => c.Numero == numero
+                                           || (c.AlumnoNombre != null && c.AlumnoNombre.ToLower().Contains(t))
+                                           || c.UsuarioNombre.ToLower().Contains(t));
+        }
+
+        var cobros = await consulta.OrderByDescending(c => c.Numero).Take(MaximoCobrosHistorial).ToListAsync(ct);
+        var turnoAbierto = await TurnoAbiertoAsync(ct);
+        var sucursales = await NombresSucursalesAsync(ct);
+        var validos = cobros.Where(c => !c.Anulado).ToList();
+        decimal Suma(MedioDePago m) => validos.SelectMany(c => c.Pagos).Where(p => p.Medio == m).Sum(p => p.Monto);
+        var totales = new TotalesVentasDto(
+            Suma(MedioDePago.Efectivo), Suma(MedioDePago.Qr), Suma(MedioDePago.Tarjeta), validos.Sum(c => c.Total),
+            validos.Count, cobros.Count(c => c.Anulado), validos.Sum(c => c.DescuentoMonto));
+
+        return new HistorialVentasDto(desde, hasta, totales, cobros.Select(c => new CobroResumenDto(
+            c.Id, c.Numero, c.Fecha, c.AlumnoNombre, Detalle(c), c.Total,
+            string.Join(" + ", c.Pagos.OrderBy(p => p.Medio).Select(p => NombreMedio(p.Medio))),
+            c.UsuarioNombre, c.RequiereFactura, c.NumeroFactura, c.Anulado, c.SePuedeAnular(turnoAbierto), sucursales.GetValueOrDefault(c.SucursalId))).ToList());
+    }
+
+    // En el modo "todas" no hay una caja propia: nada se puede anular desde ahí.
+    private async Task<TurnoCaja?> TurnoAbiertoAsync(CancellationToken ct)
+        => sesion.SucursalId is null ? null : await db.TurnosCaja.AsNoTracking().FirstOrDefaultAsync(t => t.CerradoEn == null, ct);
+
+    private Task<Dictionary<Guid, string>> NombresSucursalesAsync(CancellationToken ct)
+        => db.Sucursales.AsNoTracking().ToDictionaryAsync(s => s.Id, s => s.Nombre, ct);
+
+    internal static CobroDetalleDto MapearDetalle(Cobro c, TurnoCaja? turnoAbierto, string? sucursal = null)
+        => new(c.Id, c.Numero, c.Fecha, c.UsuarioNombre,
+            c.Lineas.OrderBy(l => l.Orden).ThenBy(l => l.Id).Select(l => new TicketLineaDto(l.Descripcion, l.Cantidad, l.PrecioUnitario, l.Subtotal, l.VigenciaDesde, l.VigenciaHasta, l.HorarioTexto)).ToList(),
+            c.Subtotal, c.DescuentoMonto, c.DescuentoMotivo, c.Total,
+            c.Pagos.OrderBy(p => p.Medio).Select(p => new PagoDto(p.Medio, p.Monto)).ToList(),
+            c.RequiereFactura, c.NumeroFactura, c.Anulado, c.MotivoAnulacion, c.SePuedeAnular(turnoAbierto), sucursal);
+
+    private static string Detalle(Cobro c)
+        => string.Join(", ", c.Lineas.Select(l => l.Cantidad > 1 ? $"{l.Cantidad}× {l.Descripcion}" : l.Descripcion));
+
+    internal static string NombreMedio(MedioDePago medio) => medio switch
+    {
+        MedioDePago.Efectivo => "Efectivo",
+        MedioDePago.Qr => "QR",
+        _ => "Tarjeta",
+    };
+}

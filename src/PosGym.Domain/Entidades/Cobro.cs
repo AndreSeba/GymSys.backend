@@ -1,0 +1,254 @@
+using PosGym.Domain.Comun;
+
+namespace PosGym.Domain.Entidades;
+
+public enum MedioDePago
+{
+    Efectivo,
+    Qr,
+    Tarjeta,
+}
+
+public enum TipoDescuento
+{
+    Porcentaje,
+    Monto,
+}
+
+public enum TipoLinea
+{
+    Plan,
+    Producto,
+}
+
+// Un cobro: una o más líneas (membresías y productos), un descuento opcional y uno o más pagos
+// (efectivo, QR, tarjeta o mixto). Es lo que se imprime en el ticket.
+public class Cobro : IPerteneceASucursal
+{
+    public Guid Id { get; private set; } = Guid.CreateVersion7();
+    public Guid GimnasioId { get; set; }
+    public Guid SucursalId { get; set; }
+    public int Numero { get; private set; }
+    public DateTimeOffset Fecha { get; private set; }
+
+    public Guid TurnoCajaId { get; private set; }
+    public Guid UsuarioId { get; private set; }
+    public string UsuarioNombre { get; private set; } = string.Empty;
+
+    public Guid? AlumnoId { get; private set; }
+    public string? AlumnoNombre { get; private set; }
+
+    public decimal Subtotal { get; private set; }
+    public TipoDescuento? DescuentoTipo { get; private set; }
+    public decimal DescuentoValor { get; private set; }
+    public decimal DescuentoMonto { get; private set; }
+    public string? DescuentoMotivo { get; private set; }
+    public decimal Total { get; private set; }
+
+    // Puente con la facturación externa (fase 1): quién pidió factura y con qué número se emitió afuera.
+    public bool RequiereFactura { get; private set; }
+    public string? FacturaRazonSocial { get; private set; }
+    public string? FacturaNit { get; private set; }
+    public string? NumeroFactura { get; private set; }
+    public DateTimeOffset? FacturadoEn { get; private set; }
+
+    public bool Anulado { get; private set; }
+    public DateTimeOffset? AnuladoEn { get; private set; }
+    public string? AnuladoPorNombre { get; private set; }
+    public string? MotivoAnulacion { get; private set; }
+
+    private readonly List<CobroLinea> _lineas = [];
+    private readonly List<CobroPago> _pagos = [];
+    public IReadOnlyList<CobroLinea> Lineas => _lineas;
+    public IReadOnlyList<CobroPago> Pagos => _pagos;
+
+    private Cobro() { }
+
+    public static Cobro Crear(
+        int numero,
+        TurnoCaja turno,
+        Guid usuarioId,
+        string usuarioNombre,
+        Alumno? alumno,
+        IReadOnlyCollection<CobroLinea> lineas,
+        Descuento? descuento,
+        IReadOnlyCollection<(MedioDePago Medio, decimal Monto)> pagos,
+        DatosFactura? factura,
+        DateTimeOffset ahora)
+    {
+        if (!turno.EstaAbierto) throw ExcepcionDeNegocio.Conflicto("La caja está cerrada. Ábrela para poder cobrar.");
+        if (lineas.Count == 0) throw new ExcepcionDeNegocio("Agrega al menos un plan o producto.");
+        if (lineas.Any(l => l.Tipo == TipoLinea.Plan) && alumno is null)
+            throw new ExcepcionDeNegocio("Para cobrar un plan hay que elegir al alumno.");
+
+        var cobro = new Cobro
+        {
+            Numero = numero,
+            Fecha = ahora,
+            TurnoCajaId = turno.Id,
+            UsuarioId = usuarioId,
+            UsuarioNombre = usuarioNombre,
+            AlumnoId = alumno?.Id,
+            AlumnoNombre = alumno?.Nombre,
+        };
+        cobro._lineas.AddRange(lineas);
+        // El orden en que se cargaron (así salen en el ticket).
+        for (var i = 0; i < cobro._lineas.Count; i++) cobro._lineas[i].Orden = i;
+        cobro.Subtotal = Dinero.Redondear(lineas.Sum(l => l.Subtotal));
+        cobro.AplicarDescuento(descuento);
+        cobro.RegistrarPagos(pagos);
+        cobro.AplicarDatosFactura(factura, alumno);
+        return cobro;
+    }
+
+    private void AplicarDescuento(Descuento? descuento)
+    {
+        if (descuento is null || descuento.Valor == 0)
+        {
+            Total = Subtotal;
+            return;
+        }
+
+        var monto = descuento.Tipo switch
+        {
+            TipoDescuento.Porcentaje when descuento.Valor is <= 0 or > 100
+                => throw new ExcepcionDeNegocio("El descuento en porcentaje debe estar entre 0 y 100."),
+            TipoDescuento.Porcentaje => Dinero.Redondear(Subtotal * descuento.Valor / 100m),
+            _ when descuento.Valor < 0 => throw new ExcepcionDeNegocio("El descuento no puede ser negativo."),
+            _ => Dinero.Redondear(descuento.Valor),
+        };
+        if (monto > Subtotal) throw new ExcepcionDeNegocio("El descuento no puede ser mayor que el total.");
+
+        DescuentoTipo = descuento.Tipo;
+        DescuentoValor = descuento.Valor;
+        DescuentoMonto = monto;
+        DescuentoMotivo = Texto.Opcional(descuento.Motivo, "El motivo del descuento", 80);
+        Total = Subtotal - monto;
+    }
+
+    private void RegistrarPagos(IReadOnlyCollection<(MedioDePago Medio, decimal Monto)> pagos)
+    {
+        var validos = pagos.Where(p => p.Monto != 0).ToList();
+        if (validos.Any(p => p.Monto < 0)) throw new ExcepcionDeNegocio("Un pago no puede ser negativo.");
+        if (validos.GroupBy(p => p.Medio).Any(g => g.Count() > 1)) throw new ExcepcionDeNegocio("Cada medio de pago va una sola vez.");
+        if (Total > 0 && validos.Count == 0) throw new ExcepcionDeNegocio("Indica cómo pagó (efectivo, QR o tarjeta).");
+
+        var suma = validos.Sum(p => p.Monto);
+        if (!Dinero.Iguales(suma, Total))
+            throw new ExcepcionDeNegocio($"Los pagos suman Bs {suma:0.00} y el total es Bs {Total:0.00}.");
+
+        _pagos.AddRange(validos.Select(p => new CobroPago(p.Medio, Dinero.Redondear(p.Monto))));
+    }
+
+    private void AplicarDatosFactura(DatosFactura? factura, Alumno? alumno)
+    {
+        if (factura is null) return;
+        RequiereFactura = true;
+        FacturaRazonSocial = Texto.Opcional(factura.RazonSocial, "La razón social", 120) ?? alumno?.RazonSocial ?? alumno?.Nombre
+            ?? throw new ExcepcionDeNegocio("Indica la razón social para la factura.");
+        FacturaNit = Texto.Opcional(factura.Nit, "El NIT", 20) ?? alumno?.Nit ?? alumno?.Ci
+            ?? throw new ExcepcionDeNegocio("Indica el NIT o CI para la factura.");
+    }
+
+    // Solo se anula dentro del mismo turno y con la caja abierta: un cierre ya impreso nunca cambia.
+    // (Después del cierre, una devolución sería otro movimiento: pendiente.)
+    public bool SePuedeAnular(TurnoCaja? turnoAbierto) => !Anulado && turnoAbierto is { EstaAbierto: true } t && t.Id == TurnoCajaId;
+
+    public void Anular(TurnoCaja? turnoAbierto, string motivo, string usuarioNombre, DateTimeOffset ahora)
+    {
+        if (Anulado) throw ExcepcionDeNegocio.Conflicto("Este cobro ya estaba anulado.");
+        if (!SePuedeAnular(turnoAbierto))
+            throw ExcepcionDeNegocio.Conflicto("Solo se puede anular un cobro del turno de caja abierto. Este turno ya se cerró.");
+        MotivoAnulacion = Texto.Requerido(motivo, "El motivo de la anulación", 200);
+        Anulado = true;
+        AnuladoEn = ahora;
+        AnuladoPorNombre = usuarioNombre;
+    }
+
+    public void RegistrarFacturaExterna(string numeroFactura, DateTimeOffset ahora)
+    {
+        if (Anulado) throw ExcepcionDeNegocio.Conflicto("Este cobro está anulado.");
+        if (!RequiereFactura) throw ExcepcionDeNegocio.Conflicto("Este cobro no pidió factura.");
+        NumeroFactura = Texto.Requerido(numeroFactura, "El número de factura", 30);
+        FacturadoEn = ahora;
+    }
+}
+
+public class CobroLinea
+{
+    public Guid Id { get; private set; } = Guid.CreateVersion7();
+    public Guid CobroId { get; private set; }
+    public TipoLinea Tipo { get; private set; }
+    public int Orden { get; internal set; }
+    public Guid? PlanId { get; private set; }
+    public Guid? ProductoId { get; private set; }
+    public string Descripcion { get; private set; } = string.Empty;
+    public int Cantidad { get; private set; }
+    public decimal PrecioUnitario { get; private set; }
+    public decimal Subtotal { get; private set; }
+
+    // Solo en líneas de plan: el periodo que cubre, de qué disciplina y en qué horario (el texto queda como estaba al cobrar).
+    public DateOnly? VigenciaDesde { get; private set; }
+    public DateOnly? VigenciaHasta { get; private set; }
+    public Guid? DisciplinaId { get; private set; }
+    public Guid? HorarioId { get; private set; }
+    public string? HorarioTexto { get; private set; }
+
+    private CobroLinea() { }
+
+    public static CobroLinea DePlan(Plan plan, DateOnly desde, DateOnly hasta) => DePlan(plan, null, desde, hasta);
+
+    public static CobroLinea DePlan(Plan plan, Horario? horario, DateOnly desde, DateOnly hasta)
+    {
+        if (!plan.Activo) throw new ExcepcionDeNegocio($"El plan {plan.Nombre} está desactivado.");
+        return new CobroLinea
+        {
+            Tipo = TipoLinea.Plan,
+            PlanId = plan.Id,
+            DisciplinaId = plan.DisciplinaId,
+            HorarioId = horario?.Id,
+            HorarioTexto = horario?.Texto,
+            Descripcion = plan.Nombre,
+            Cantidad = 1,
+            PrecioUnitario = plan.Precio,
+            Subtotal = plan.Precio,
+            VigenciaDesde = desde,
+            VigenciaHasta = hasta,
+        };
+    }
+
+    public static CobroLinea DeProducto(Producto producto, int cantidad)
+    {
+        if (!producto.Activo) throw new ExcepcionDeNegocio($"El producto {producto.Nombre} está desactivado.");
+        if (cantidad is <= 0 or > 999) throw new ExcepcionDeNegocio("La cantidad debe estar entre 1 y 999.");
+        return new CobroLinea
+        {
+            Tipo = TipoLinea.Producto,
+            ProductoId = producto.Id,
+            Descripcion = producto.Nombre,
+            Cantidad = cantidad,
+            PrecioUnitario = producto.Precio,
+            Subtotal = Dinero.Redondear(producto.Precio * cantidad),
+        };
+    }
+}
+
+public class CobroPago
+{
+    public Guid Id { get; private set; } = Guid.CreateVersion7();
+    public Guid CobroId { get; private set; }
+    public MedioDePago Medio { get; private set; }
+    public decimal Monto { get; private set; }
+
+    private CobroPago() { }
+
+    public CobroPago(MedioDePago medio, decimal monto)
+    {
+        Medio = medio;
+        Monto = monto;
+    }
+}
+
+public sealed record Descuento(TipoDescuento Tipo, decimal Valor, string? Motivo);
+
+public sealed record DatosFactura(string? RazonSocial, string? Nit);

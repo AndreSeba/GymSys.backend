@@ -114,6 +114,29 @@ public class CobroTests
     }
 
     [Fact]
+    public void PlanPorClases_CobraClasesPorMontoLibre_SinVigencia()
+    {
+        var plan = Plan.Crear("Embarazo", null, 450, 1, UnidadDuracion.Meses);
+        var linea = CobroLinea.DePlanPorClases(plan, null, 3, 55);
+        var cobro = Cobrar(TurnoAbierto(), [linea], null, (MedioDePago.Efectivo, 165));
+        Assert.Equal(165, cobro.Total);
+        Assert.Equal(3, linea.Cantidad);
+        Assert.Equal(55, linea.PrecioUnitario);
+        Assert.Null(linea.VigenciaDesde);
+    }
+
+    [Theory]
+    [InlineData(0, 50)]
+    [InlineData(100, 50)]
+    [InlineData(2, 0)]
+    [InlineData(2, -5)]
+    public void PlanPorClases_RechazaClasesOMontoInvalido(int clases, decimal monto)
+    {
+        var plan = Plan.Crear("Embarazo", null, 450, 1, UnidadDuracion.Meses);
+        Assert.Throws<ExcepcionDeNegocio>(() => CobroLinea.DePlanPorClases(plan, null, clases, monto));
+    }
+
+    [Fact]
     public void DescuentoPorcentaje_YPagoMixto()
     {
         var lineas = new[] { CobroLinea.DeProducto(Producto.Crear("Batido", 25), 4) }; // 100

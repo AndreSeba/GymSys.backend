@@ -235,6 +235,30 @@ public class CobroLinea
         };
     }
 
+    // Clases cobradas a un monto libre ("3 clases × Bs 60"): para quien paga por clase o no completa el plan
+    // (embarazo avanzado, viaje, etc.). Como la clase suelta, no cubre ningún periodo ni mueve la vigencia.
+    public const int MaximoClasesPorLinea = 99;
+
+    public static CobroLinea DePlanPorClases(Plan plan, Horario? horario, int clases, decimal precioPorClase)
+    {
+        if (!plan.Activo) throw new ExcepcionDeNegocio($"El plan {plan.Nombre} está desactivado.");
+        if (clases is < 1 or > MaximoClasesPorLinea) throw new ExcepcionDeNegocio($"Las clases deben estar entre 1 y {MaximoClasesPorLinea}.");
+        if (precioPorClase <= 0 || precioPorClase > 100_000) throw new ExcepcionDeNegocio("El monto por clase debe ser mayor a cero.");
+        var precio = Dinero.Redondear(precioPorClase);
+        return new CobroLinea
+        {
+            Tipo = TipoLinea.Plan,
+            PlanId = plan.Id,
+            DisciplinaId = plan.DisciplinaId,
+            HorarioId = horario?.Id,
+            HorarioTexto = horario?.Texto,
+            Descripcion = $"{plan.Nombre} (por clase)",
+            Cantidad = clases,
+            PrecioUnitario = precio,
+            Subtotal = Dinero.Redondear(precio * clases),
+        };
+    }
+
     public static CobroLinea DeProducto(Producto producto, int cantidad)
     {
         if (!producto.Activo) throw new ExcepcionDeNegocio($"El producto {producto.Nombre} está desactivado.");

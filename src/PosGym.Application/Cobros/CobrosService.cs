@@ -5,7 +5,8 @@ using Microsoft.EntityFrameworkCore;
 
 namespace PosGym.Application.Cobros;
 
-public sealed record LineaNuevaDto(Guid? PlanId, Guid? ProductoId, int Cantidad = 1, Guid? HorarioId = null);
+// Clases + PrecioPorClase (solo en líneas de plan): se cobran N clases a un monto libre en vez del plan completo.
+public sealed record LineaNuevaDto(Guid? PlanId, Guid? ProductoId, int Cantidad = 1, Guid? HorarioId = null, int? Clases = null, decimal? PrecioPorClase = null);
 
 public sealed record PagoDto(MedioDePago Medio, decimal Monto);
 
@@ -171,9 +172,20 @@ public sealed class CobrosService(IAppDbContext db, INumeradorCobros numerador, 
             if (pedida.PlanId is { } planId)
             {
                 var plan = planes.GetValueOrDefault(planId) ?? throw ExcepcionDeNegocio.NoEncontrado("el plan");
-                if (alumno is null && plan.TieneDuracion) throw new ExcepcionDeNegocio("Para cobrar un plan hay que elegir al alumno.");
+                if (alumno is null && plan.TieneDuracion && pedida.Clases is null) throw new ExcepcionDeNegocio("Para cobrar un plan hay que elegir al alumno.");
                 if (pedida.Cantidad != 1) throw new ExcepcionDeNegocio("Un plan se cobra de a uno.");
                 if (!plan.Activo) throw new ExcepcionDeNegocio($"El plan {plan.Nombre} está desactivado.");
+                if (pedida.Clases is not null || pedida.PrecioPorClase is not null)
+                {
+                    if (plan.EsTaller) throw new ExcepcionDeNegocio($"{plan.Nombre} es un taller: no se cobra por clases.");
+                    if (pedida.Clases is not { } clases || pedida.PrecioPorClase is not { } precioClase)
+                        throw new ExcepcionDeNegocio("Indica cuántas clases y el monto por clase.");
+                    var horarioClase = pedida.HorarioId is { } hId
+                        ? plan.BuscarHorario(hId) ?? throw new ExcepcionDeNegocio($"Ese horario no es del plan {plan.Nombre}.")
+                        : plan.Horarios.Count == 1 ? plan.Horarios[0] : null;
+                    lineas.Add(CobroLinea.DePlanPorClases(plan, horarioClase, clases, precioClase));
+                    continue;
+                }
                 if (plan is { EsTaller: true, Cupo: { } cupo })
                 {
                     var tomados = inscritos.GetValueOrDefault(plan.Id);

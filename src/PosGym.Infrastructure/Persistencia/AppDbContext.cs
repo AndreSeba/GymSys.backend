@@ -24,6 +24,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options, ISesionActual 
     public DbSet<Plan> Planes => Set<Plan>();
     public DbSet<Disciplina> Disciplinas => Set<Disciplina>();
     public DbSet<Oferta> Ofertas => Set<Oferta>();
+    public DbSet<Banner> Banners => Set<Banner>();
     public DbSet<Membresia> Membresias => Set<Membresia>();
     public DbSet<PeriodoImportado> PeriodosImportados => Set<PeriodoImportado>();
     public DbSet<Producto> Productos => Set<Producto>();

@@ -378,3 +378,34 @@ public sealed class PublicoController(IPublicoService publico) : ControllerBase
     [HttpGet("{sucursalId:guid}")]
     public Task<PaginaPublicaDto> Pagina(Guid sucursalId, CancellationToken ct) => publico.ObtenerAsync(sucursalId, ct);
 }
+
+[ApiController]
+[Route("api/banners")]
+public sealed class BannersController(IBannersService banners) : ControllerBase
+{
+    [HttpGet, Permiso(P.CatalogoEditar)]
+    public Task<IReadOnlyList<BannerDto>> Listar(CancellationToken ct) => banners.ListarAsync(ct);
+
+    [HttpPost, Permiso(P.CatalogoEditar), RequestSizeLimit(1_500_000)]
+    public Task<BannerDto> Crear(GuardarBannerDto dto, CancellationToken ct) => banners.CrearAsync(dto, ct);
+
+    [HttpPut("{id:guid}"), Permiso(P.CatalogoEditar), RequestSizeLimit(1_500_000)]
+    public Task<BannerDto> Actualizar(Guid id, GuardarBannerDto dto, CancellationToken ct) => banners.ActualizarAsync(id, dto, ct);
+
+    [HttpPut("{id:guid}/estado"), Permiso(P.CatalogoEditar)]
+    public Task<BannerDto> CambiarEstado(Guid id, CambiarEstadoDto dto, CancellationToken ct) => banners.CambiarEstadoAsync(id, dto.Activo, ct);
+
+    [HttpPut("orden"), Permiso(P.CatalogoEditar)]
+    public async Task<IActionResult> Ordenar(OrdenarBannersDto dto, CancellationToken ct)
+    {
+        await banners.OrdenarAsync(dto.Ids ?? [], ct);
+        return NoContent();
+    }
+
+    [HttpDelete("{id:guid}"), Permiso(P.CatalogoEditar)]
+    public async Task<IActionResult> Eliminar(Guid id, CancellationToken ct)
+    {
+        await banners.EliminarAsync(id, ct);
+        return NoContent();
+    }
+}

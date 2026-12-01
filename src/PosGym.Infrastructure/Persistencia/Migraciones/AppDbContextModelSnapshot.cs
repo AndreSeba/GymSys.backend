@@ -117,6 +117,52 @@ namespace PosGym.Infrastructure.Persistencia.Migraciones
                     b.ToTable("alumnos", "posgym");
                 });
 
+            modelBuilder.Entity("PosGym.Domain.Entidades.Banner", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<bool>("Activo")
+                        .HasColumnType("boolean")
+                        .HasColumnName("activo");
+
+                    b.Property<Guid>("GimnasioId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("gimnasio_id");
+
+                    b.Property<string>("Imagen")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("imagen");
+
+                    b.Property<int>("Orden")
+                        .HasColumnType("integer")
+                        .HasColumnName("orden");
+
+                    b.Property<Guid>("SucursalId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("sucursal_id");
+
+                    b.Property<string>("Titulo")
+                        .IsRequired()
+                        .HasMaxLength(80)
+                        .HasColumnType("character varying(80)")
+                        .HasColumnName("titulo");
+
+                    b.HasKey("Id")
+                        .HasName("pk_banners");
+
+                    b.HasIndex("GimnasioId")
+                        .HasDatabaseName("ix_banners_gimnasio_id");
+
+                    b.HasIndex("SucursalId")
+                        .HasDatabaseName("ix_banners_sucursal_id");
+
+                    b.ToTable("banners", "posgym");
+                });
+
             modelBuilder.Entity("PosGym.Domain.Entidades.Cobro", b =>
                 {
                     b.Property<Guid>("Id")
@@ -1282,6 +1328,23 @@ namespace PosGym.Infrastructure.Persistencia.Migraciones
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired()
                         .HasConstraintName("fk_alumnos_gimnasios_gimnasio_id");
+                });
+
+            modelBuilder.Entity("PosGym.Domain.Entidades.Banner", b =>
+                {
+                    b.HasOne("PosGym.Domain.Entidades.Gimnasio", null)
+                        .WithMany()
+                        .HasForeignKey("GimnasioId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_banners_gimnasios_gimnasio_id");
+
+                    b.HasOne("PosGym.Domain.Entidades.Sucursal", null)
+                        .WithMany()
+                        .HasForeignKey("SucursalId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_banners_sucursales_sucursal_id");
                 });
 
             modelBuilder.Entity("PosGym.Domain.Entidades.Cobro", b =>

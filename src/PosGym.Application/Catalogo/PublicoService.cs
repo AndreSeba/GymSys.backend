@@ -15,10 +15,12 @@ public sealed record TallerPublicoDto(
 
 public sealed record OfertaPublicaDto(string Nombre, string? Descripcion, string Descuento, DateOnly? Hasta, IReadOnlyList<string> Planes);
 
+public sealed record BannerPublicoDto(string Titulo, string Imagen);
+
 public sealed record PaginaPublicaDto(
     string Gimnasio, string? Logo, string ColorMarca, string Sucursal, string? Direccion, string? Telefono,
     IReadOnlyList<OfertaPublicaDto> Ofertas, IReadOnlyList<DisciplinaPublicaDto> Disciplinas,
-    IReadOnlyList<PlanPublicoDto> OtrosPlanes, IReadOnlyList<TallerPublicoDto> Talleres);
+    IReadOnlyList<PlanPublicoDto> OtrosPlanes, IReadOnlyList<TallerPublicoDto> Talleres, IReadOnlyList<BannerPublicoDto> Banners);
 
 public interface IPublicoService
 {
@@ -42,6 +44,9 @@ public sealed class PublicoService(IAppDbContext db, IFechaLocal fecha) : IPubli
             .Where(d => d.SucursalId == sucursalId && d.Activa).OrderBy(d => d.Nombre).ToListAsync(ct);
         var ofertas = (await db.Ofertas.IgnoreQueryFilters().AsNoTracking().Where(o => o.SucursalId == sucursalId && o.Activa).ToListAsync(ct))
             .Where(o => o.VigenteEn(hoy)).OrderBy(o => o.Hasta ?? DateOnly.MaxValue).ThenBy(o => o.Nombre).ToList();
+
+        var banners = (await db.Banners.IgnoreQueryFilters().AsNoTracking().Where(b => b.SucursalId == sucursalId && b.Activo).OrderBy(b => b.Orden).ToListAsync(ct))
+            .Select(b => new BannerPublicoDto(b.Titulo, b.Imagen)).ToList();
 
         var tallerIds = planes.Where(p => p.EsTaller && p.Cupo != null).Select(p => p.Id).ToList();
         var inscritos = tallerIds.Count == 0
@@ -73,6 +78,6 @@ public sealed class PublicoService(IAppDbContext db, IFechaLocal fecha) : IPubli
             o.PlanIds.Where(nombres.ContainsKey).Select(i => nombres[i]).ToList())).ToList();
 
         return new PaginaPublicaDto(gimnasio.Nombre, gimnasio.Logo, gimnasio.ColorMarca, sucursal.Nombre,
-            sucursal.Direccion ?? gimnasio.Direccion, sucursal.Telefono ?? gimnasio.Telefono, publicas, grupos, sueltos, talleres);
+            sucursal.Direccion ?? gimnasio.Direccion, sucursal.Telefono ?? gimnasio.Telefono, publicas, grupos, sueltos, talleres, banners);
     }
 }

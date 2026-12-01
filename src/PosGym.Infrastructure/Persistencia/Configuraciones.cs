@@ -167,6 +167,18 @@ internal sealed class HorarioConfiguracion : IEntityTypeConfiguration<Horario>
     }
 }
 
+internal sealed class BannerConfiguracion : IEntityTypeConfiguration<Banner>
+{
+    public void Configure(EntityTypeBuilder<Banner> b)
+    {
+        b.ToTable("banners");
+        b.Property(x => x.Titulo).HasMaxLength(80);
+        b.HasOne<Gimnasio>().WithMany().HasForeignKey(x => x.GimnasioId).OnDelete(DeleteBehavior.Restrict);
+        b.HasOne<Sucursal>().WithMany().HasForeignKey(x => x.SucursalId).OnDelete(DeleteBehavior.Restrict);
+        b.HasIndex(x => x.SucursalId);
+    }
+}
+
 internal sealed class OfertaConfiguracion : IEntityTypeConfiguration<Oferta>
 {
     public void Configure(EntityTypeBuilder<Oferta> b)

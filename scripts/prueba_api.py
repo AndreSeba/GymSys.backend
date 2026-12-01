@@ -47,14 +47,17 @@ def verificar(condicion, mensaje):
         fallos += 1
 
 
-def login(email):
-    status, sesion = pedir("POST", "/auth/login", {"email": email, "contrasena": CONTRASENA})
+NUEVA = "Prueba-Segura-123"  # las cuentas que crea la prueba usan una contraseña que cumple la política
+
+
+def login(email, clave=None):
+    status, sesion = pedir("POST", "/auth/login", {"usuario": email.split("@")[0], "contrasena": clave or CONTRASENA})
     assert status == 200, f"login {email}: {status} {sesion}"
     return sesion["token"]
 
 
 print("1. Login")
-status, _ = pedir("POST", "/auth/login", {"email": "laura@posgym.test", "contrasena": "incorrecta"})
+status, _ = pedir("POST", "/auth/login", {"usuario": "laura", "contrasena": "incorrecta"})
 verificar(status == 401, "contraseña incorrecta -> 401")
 admin = login("laura@posgym.test")
 cajera = login("caja@posgym.test")
@@ -305,9 +308,9 @@ verificar(status == 200 and rol_ventas["permisos"] == ["ventas.ver"], "crear rol
 status, _ = pedir("POST", "/roles", {"nombre": "Malo", "descripcion": None, "permisos": ["no.existe"]}, admin)
 verificar(status == 400, "permiso inexistente -> 400")
 email_v = f"ventas-{uuid_corto()}@posgym.test"
-status, usuario_v = pedir("POST", "/usuarios", {"nombre": "Contadora", "email": email_v, "contrasena": CONTRASENA, "rolId": rol_ventas["id"]}, admin)
+status, usuario_v = pedir("POST", "/usuarios", {"nombre": "Contadora", "nombreUsuario": email_v.split("@")[0], "email": email_v, "contrasena": NUEVA, "rolId": rol_ventas["id"]}, admin)
 verificar(status == 200 and usuario_v["rolNombre"] == nombre_rol, "crear usuario con ese rol")
-contadora = login(email_v)
+contadora = login(email_v, NUEVA)
 status, hist = pedir("GET", "/cobros/historial", token=contadora)
 verificar(status == 200 and hist["totales"]["cobros"] >= 1, f"con ventas.ver ve el historial ({hist and hist['totales']['cobros']} cobros)")
 status, _ = pedir("GET", "/alumnos", token=contadora)
@@ -322,8 +325,8 @@ verificar(status == 200, "con ventas.ver puede abrir un ticket")
 nombre_aj = f"Solo ajustes {uuid_corto()}"
 _, rol_aj = pedir("POST", "/roles", {"nombre": nombre_aj, "descripcion": "Prueba", "permisos": ["ajustes.negocio"]}, admin)
 email_aj = f"ajustes-{uuid_corto()}@posgym.test"
-_, usuario_aj = pedir("POST", "/usuarios", {"nombre": "Solo ajustes", "email": email_aj, "contrasena": CONTRASENA, "rolId": rol_aj["id"]}, admin)
-solo_ajustes = login(email_aj)
+_, usuario_aj = pedir("POST", "/usuarios", {"nombre": "Solo ajustes", "nombreUsuario": email_aj.split("@")[0], "email": email_aj, "contrasena": NUEVA, "rolId": rol_aj["id"]}, admin)
+solo_ajustes = login(email_aj, NUEVA)
 for ruta in ("/planes", "/productos", "/disciplinas", f"/cobros/{ticket['id']}/ticket"):
     status, _ = pedir("GET", ruta, token=solo_ajustes)
     verificar(status == 403, f"un rol sin permisos de cobro/catálogo no lee {ruta.split('/')[1]} -> 403")
@@ -340,13 +343,13 @@ pedir("PUT", f"/roles/{caja_rol['id']}", {"nombre": "Caja", "descripcion": None,
 # Nadie se deja afuera a sí mismo; y siempre queda alguien en Administración.
 _, usuarios = pedir("GET", "/usuarios", token=admin)
 yo_admin = next(u for u in usuarios if u["email"] == "laura@posgym.test")
-status, _ = pedir("PUT", f"/usuarios/{yo_admin['id']}", {"nombre": yo_admin["nombre"], "email": yo_admin["email"], "rolId": caja_rol["id"], "activo": True, "nuevaContrasena": None}, admin)
+status, _ = pedir("PUT", f"/usuarios/{yo_admin['id']}", {"nombre": yo_admin["nombre"], "nombreUsuario": (yo_admin["email"]).split("@")[0], "email": yo_admin["email"], "rolId": caja_rol["id"], "activo": True, "nuevaContrasena": None}, admin)
 verificar(status == 400, "no puede cambiarse su propio rol -> 400")
 email_a2 = f"admin2-{uuid_corto()}@posgym.test"
-_, admin2 = pedir("POST", "/usuarios", {"nombre": "Otra admin", "email": email_a2, "contrasena": CONTRASENA, "rolId": admin_rol["id"]}, admin)
-token_a2 = login(email_a2)
-status, _ = pedir("PUT", f"/usuarios/{yo_admin['id']}", {"nombre": yo_admin["nombre"], "email": yo_admin["email"], "rolId": caja_rol["id"], "activo": True, "nuevaContrasena": None}, token_a2)
-pedir("PUT", f"/usuarios/{yo_admin['id']}", {"nombre": yo_admin["nombre"], "email": yo_admin["email"], "rolId": admin_rol["id"], "activo": True, "nuevaContrasena": None}, token_a2)
+_, admin2 = pedir("POST", "/usuarios", {"nombre": "Otra admin", "nombreUsuario": email_a2.split("@")[0], "email": email_a2, "contrasena": NUEVA, "rolId": admin_rol["id"]}, admin)
+token_a2 = login(email_a2, NUEVA)
+status, _ = pedir("PUT", f"/usuarios/{yo_admin['id']}", {"nombre": yo_admin["nombre"], "nombreUsuario": (yo_admin["email"]).split("@")[0], "email": yo_admin["email"], "rolId": caja_rol["id"], "activo": True, "nuevaContrasena": None}, token_a2)
+pedir("PUT", f"/usuarios/{yo_admin['id']}", {"nombre": yo_admin["nombre"], "nombreUsuario": (yo_admin["email"]).split("@")[0], "email": yo_admin["email"], "rolId": admin_rol["id"], "activo": True, "nuevaContrasena": None}, token_a2)
 verificar(status == 200, "otra admin puede cambiarle el rol a Laura (y se lo devuelve)")
 status, _ = pedir("DELETE", f"/usuarios/{admin2['id']}", token=admin)
 verificar(status == 204, "se elimina un usuario sin movimientos")
@@ -448,9 +451,9 @@ verificar(all("QR" in c["medios"] for c in solo_qr["cobros"]), f"filtro por QR (
 print("6. Aislamiento entre gimnasios")
 import uuid
 email_otro = f"otro-{uuid.uuid4().hex[:8]}@posgym.test"
-status, otro = pedir("POST", "/plataforma/gimnasios", {"nombre": "Gimnasio de prueba", "adminNombre": "Otra", "adminEmail": email_otro, "adminContrasena": CONTRASENA}, superadmin)
+status, otro = pedir("POST", "/plataforma/gimnasios", {"nombre": "Gimnasio de prueba", "adminNombre": "Otra", "adminNombreUsuario": email_otro.split("@")[0], "adminEmail": email_otro, "adminContrasena": NUEVA}, superadmin)
 verificar(status == 200, "superadmin da de alta otro gimnasio")
-otro_token = login(email_otro)
+otro_token = login(email_otro, NUEVA)
 _, alumnos_otro = pedir("GET", "/alumnos", token=otro_token)
 _, planes_otro = pedir("GET", "/planes", token=otro_token)
 verificar(alumnos_otro == [] and planes_otro == [], "el otro gimnasio no ve alumnos ni planes ajenos")
@@ -459,7 +462,7 @@ verificar(status == 404, "pedir un alumno ajeno por id -> 404")
 status, _ = pedir("GET", f"/cobros/{ticket['id']}/ticket", token=otro_token)
 verificar(status == 404, "pedir un ticket ajeno por id -> 404")
 pedir("PUT", f"/plataforma/gimnasios/{otro['id']}/estado", {"activo": False}, superadmin)
-status, _ = pedir("POST", "/auth/login", {"email": email_otro, "contrasena": CONTRASENA})
+status, _ = pedir("POST", "/auth/login", {"usuario": email_otro.split("@")[0], "contrasena": NUEVA})
 verificar(status == 403, "gimnasio suspendido no puede iniciar sesión -> 403")
 
 print("6a. Importar alumnos desde Excel/CSV")
@@ -655,18 +658,18 @@ verificar(status == 204, "no hay caja actual en modo 'todas'")
 email_caja2 = f"caja.{uuid_corto()}@posgym.test"
 _, roles = pedir("GET", "/roles", token=admin)
 rol_caja = next(r for r in roles if r["nombre"] == "Caja")
-status, usu = pedir("POST", "/usuarios", {"nombre": "Cajera de Prueba", "email": email_caja2, "contrasena": CONTRASENA, "rolId": rol_caja["id"], "sucursales": [sid]}, admin)
+status, usu = pedir("POST", "/usuarios", {"nombre": "Cajera de Prueba", "nombreUsuario": email_caja2.split("@")[0], "email": email_caja2, "contrasena": NUEVA, "rolId": rol_caja["id"], "sucursales": [sid]}, admin)
 verificar(status == 200 and usu["sucursales"] == [sid], "usuario nuevo asignado solo a la sucursal nueva")
-tok_c2 = login(email_caja2)
+tok_c2 = login(email_caja2, NUEVA)
 _, yo_c2 = pedir("GET", "/auth/yo", token=tok_c2)
 verificar([x["id"] for x in yo_c2["sucursales"]] == [sid], "al entrar solo ve su sucursal")
 status, act = pedir("GET", "/caja/actual", token=tok_c2)
 verificar(status == 200 and act["id"] == turno_n["id"], "sin elegir, trabaja en su sucursal (la caja de la nueva)")
 status, _ = pedir("GET", "/caja/actual", token=tok_c2, sucursal=principal_id)
 verificar(status == 403, "no entra a la Principal -> 403")
-status, _ = pedir("PUT", f"/usuarios/{usu['id']}", {"nombre": "Cajera de Prueba", "email": email_caja2, "rolId": rol_caja["id"], "activo": True, "nuevaContrasena": None, "sucursales": []}, admin)
+status, _ = pedir("PUT", f"/usuarios/{usu['id']}", {"nombre": "Cajera de Prueba", "nombreUsuario": (email_caja2).split("@")[0], "email": email_caja2, "rolId": rol_caja["id"], "activo": True, "nuevaContrasena": None, "sucursales": []}, admin)
 verificar(status == 400, "un usuario de Caja sin ninguna sucursal -> 400")
-status, usu2 = pedir("PUT", f"/usuarios/{usu['id']}", {"nombre": "Cajera de Prueba", "email": email_caja2, "rolId": rol_caja["id"], "activo": True, "nuevaContrasena": None, "sucursales": [principal_id, sid]}, admin)
+status, usu2 = pedir("PUT", f"/usuarios/{usu['id']}", {"nombre": "Cajera de Prueba", "nombreUsuario": (email_caja2).split("@")[0], "email": email_caja2, "rolId": rol_caja["id"], "activo": True, "nuevaContrasena": None, "sucursales": [principal_id, sid]}, admin)
 verificar(status == 200 and sorted(usu2["sucursales"]) == sorted([principal_id, sid]), "se le agrega la Principal")
 status, _ = pedir("GET", "/caja/actual", token=tok_c2, sucursal=principal_id)
 verificar(status == 200, "el cambio aplica al instante (ya entra a la Principal)")

@@ -50,10 +50,10 @@ public sealed class DatosDemo(AppDbContext db, IHasherContrasenas hasher, IFecha
 
         var roles = Rol.Predeterminados(gimnasio.Id);
         db.Roles.AddRange(roles);
-        db.Usuarios.Add(Usuario.CrearSuperAdmin("Soporte POS Gym", EmailSuperAdmin, hash));
-        var admin = Usuario.CrearDeGimnasio(gimnasio.Id, roles.First(r => r.EsSistema).Id, "Laura", EmailAdmin, hash);
-        var cajera = Usuario.CrearDeGimnasio(gimnasio.Id, roles.First(r => r.Nombre == Rol.NombreCaja).Id, "Cajera turno mañana", EmailCajera, hash);
-        var cajera2 = Usuario.CrearDeGimnasio(gimnasio.Id, roles.First(r => r.Nombre == Rol.NombreCaja).Id, "Cajera Equipetrol", EmailCajera2, hash);
+        db.Usuarios.Add(Usuario.CrearSuperAdmin("Soporte POS Gym", "super", EmailSuperAdmin, hash));
+        var admin = Usuario.CrearDeGimnasio(gimnasio.Id, roles.First(r => r.EsSistema).Id, "Laura", "laura", EmailAdmin, hash);
+        var cajera = Usuario.CrearDeGimnasio(gimnasio.Id, roles.First(r => r.Nombre == Rol.NombreCaja).Id, "Cajera turno mañana", "caja", EmailCajera, hash);
+        var cajera2 = Usuario.CrearDeGimnasio(gimnasio.Id, roles.First(r => r.Nombre == Rol.NombreCaja).Id, "Cajera Equipetrol", "caja2", EmailCajera2, hash);
         db.Usuarios.Add(admin);
         db.Usuarios.Add(cajera);
         db.Usuarios.Add(cajera2);

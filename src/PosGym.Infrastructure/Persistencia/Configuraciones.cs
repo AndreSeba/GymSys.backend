@@ -55,8 +55,10 @@ internal sealed class UsuarioConfiguracion : IEntityTypeConfiguration<Usuario>
     {
         b.ToTable("usuarios");
         b.Property(x => x.Nombre).HasMaxLength(80);
+        b.Property(x => x.NombreUsuario).HasMaxLength(30);
         b.Property(x => x.Email).HasMaxLength(120);
         b.Property(x => x.HashContrasena).HasMaxLength(100);
+        b.HasIndex(x => x.NombreUsuario).IsUnique();
         b.HasIndex(x => x.Email).IsUnique();
         b.Ignore(x => x.EsSuperAdmin);
         b.HasOne<Gimnasio>().WithMany().HasForeignKey(x => x.GimnasioId).OnDelete(DeleteBehavior.Restrict);

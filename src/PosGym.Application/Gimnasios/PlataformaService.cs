@@ -7,7 +7,7 @@ namespace PosGym.Application.Gimnasios;
 
 public sealed record GimnasioResumenDto(Guid Id, string Nombre, bool Activo, DateTimeOffset CreadoEn, int Alumnos, int Usuarios, DateTimeOffset? UltimoCobro);
 
-public sealed record AltaGimnasioDto(string Nombre, string AdminNombre, string AdminEmail, string AdminContrasena);
+public sealed record AltaGimnasioDto(string Nombre, string AdminNombre, string AdminNombreUsuario, string AdminEmail, string AdminContrasena);
 
 // Panel del superadministrador (dueño de la plataforma): ve y da de alta gimnasios.
 // Es lo único que cruza gimnasios a propósito; por eso no usa las tablas filtradas por gimnasio.
@@ -24,13 +24,13 @@ public sealed class PlataformaService(IAppDbContext db, IHasherContrasenas hashe
 
     public async Task<GimnasioResumenDto> AltaAsync(AltaGimnasioDto dto, CancellationToken ct)
     {
-        UsuariosService.ValidarContrasena(dto.AdminContrasena);
+        UsuariosService.ValidarContrasena(dto.AdminContrasena, dto.AdminNombreUsuario?.Trim());
         var gimnasio = Gimnasio.Crear(dto.Nombre, fecha.Ahora);
         // Todo gimnasio nace con sus dos roles (Administración y Caja); el primer usuario es de Administración.
         var roles = Rol.Predeterminados(gimnasio.Id);
-        var admin = Usuario.CrearDeGimnasio(gimnasio.Id, roles.First(r => r.EsSistema).Id, dto.AdminNombre, dto.AdminEmail, hasher.Hashear(dto.AdminContrasena));
-        if (await db.Usuarios.AnyAsync(u => u.Email == admin.Email, ct))
-            throw ExcepcionDeNegocio.Conflicto("Ya existe un usuario con ese email.");
+        var admin = Usuario.CrearDeGimnasio(gimnasio.Id, roles.First(r => r.EsSistema).Id, dto.AdminNombre, dto.AdminNombreUsuario, dto.AdminEmail, hasher.Hashear(dto.AdminContrasena));
+        if (await db.Usuarios.AnyAsync(u => u.NombreUsuario == admin.NombreUsuario || u.Email == admin.Email, ct))
+            throw ExcepcionDeNegocio.Conflicto("Ya existe un usuario con ese nombre de usuario o correo.");
 
         // ... y con su sucursal "Principal" (el gimnasio siempre tiene al menos una; después se agregan más).
         var principal = Sucursal.Crear(Sucursal.NombrePrincipal, null, null, fecha.Ahora);

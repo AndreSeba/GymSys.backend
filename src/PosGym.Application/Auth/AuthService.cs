@@ -6,11 +6,12 @@ using Microsoft.EntityFrameworkCore;
 
 namespace PosGym.Application.Auth;
 
-public sealed record LoginDto(string Email, string Contrasena);
+public sealed record LoginDto(string Usuario, string Contrasena);
 
 public sealed record UsuarioSesionDto(
     Guid Id,
     string Nombre,
+    string NombreUsuario,
     string Email,
     bool EsSuperAdmin,
     Guid? GimnasioId,
@@ -39,13 +40,13 @@ public interface IAuthService
 
 public sealed class AuthService(IAppDbContext db, IHasherContrasenas hasher, IEmisorTokens tokens, ISesionActual sesion) : IAuthService
 {
-    // Mismo mensaje para email inexistente y contraseña incorrecta: no revela qué cuentas existen.
-    private static ExcepcionDeNegocio CredencialesInvalidas() => new("Email o contraseña incorrectos.", TipoError.NoAutorizado);
+    // Mismo mensaje para usuario inexistente y contraseña incorrecta: no revela qué cuentas existen.
+    private static ExcepcionDeNegocio CredencialesInvalidas() => new("Usuario o contraseña incorrectos.", TipoError.NoAutorizado);
 
     public async Task<SesionDto> LoginAsync(LoginDto dto, CancellationToken ct)
     {
-        var email = Usuario.NormalizarEmail(dto.Email);
-        var usuario = await db.Usuarios.AsNoTracking().FirstOrDefaultAsync(u => u.Email == email, ct);
+        var nombreUsuario = Usuario.NormalizarNombreUsuario(dto.Usuario);
+        var usuario = await db.Usuarios.AsNoTracking().FirstOrDefaultAsync(u => u.NombreUsuario == nombreUsuario, ct);
         if (usuario is null || !hasher.Verificar(dto.Contrasena ?? string.Empty, usuario.HashContrasena))
             throw CredencialesInvalidas();
         if (!usuario.Activo)
@@ -89,13 +90,13 @@ public sealed class AuthService(IAppDbContext db, IHasherContrasenas hasher, IEm
     private async Task<UsuarioSesionDto> DescribirAsync(Usuario usuario, CancellationToken ct)
     {
         if (usuario.GimnasioId is not { } gimnasioId)
-            return new UsuarioSesionDto(usuario.Id, usuario.Nombre, usuario.Email, true, null, null, null, [], [], false);
+            return new UsuarioSesionDto(usuario.Id, usuario.Nombre, usuario.NombreUsuario, usuario.Email, true, null, null, null, [], [], false);
 
         var gimnasioNombre = await db.Gimnasios.AsNoTracking().Where(g => g.Id == gimnasioId).Select(g => g.Nombre).FirstAsync(ct);
         var rol = await RolAsync(usuario.RolId, gimnasioId, ct);
         var todas = rol?.EsSistema == true;
         var sucursales = await SucursalesDelUsuarioAsync(usuario.Id, gimnasioId, todas, ct);
-        return new UsuarioSesionDto(usuario.Id, usuario.Nombre, usuario.Email, false, gimnasioId, gimnasioNombre, rol?.Nombre, rol?.Permisos.ToList() ?? [],
+        return new UsuarioSesionDto(usuario.Id, usuario.Nombre, usuario.NombreUsuario, usuario.Email, false, gimnasioId, gimnasioNombre, rol?.Nombre, rol?.Permisos.ToList() ?? [],
             sucursales.Select(SucursalesService.Mapear).ToList(), todas);
     }
 

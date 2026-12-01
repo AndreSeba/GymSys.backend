@@ -353,10 +353,10 @@ public class RolTests
     {
         var gimnasioId = Guid.NewGuid();
         var otroRol = Rol.Predeterminados(Guid.NewGuid()).First();
-        var u = Usuario.CrearDeGimnasio(gimnasioId, Guid.NewGuid(), "Ana", "ana@x.com", "hash");
+        var u = Usuario.CrearDeGimnasio(gimnasioId, Guid.NewGuid(), "Ana", "ana", "ana@x.com", "hash");
         Assert.False(u.EsSuperAdmin);
         Assert.Throws<ExcepcionDeNegocio>(() => u.AsignarRol(otroRol)); // rol de otro gimnasio
-        var s = Usuario.CrearSuperAdmin("Soporte", "s@x.com", "hash");
+        var s = Usuario.CrearSuperAdmin("Soporte", "soporte", "s@x.com", "hash");
         Assert.True(s.EsSuperAdmin);
         Assert.Null(s.RolId);
     }

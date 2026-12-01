@@ -67,12 +67,12 @@ public sealed class AjustesNegocioService(IAppDbContext db, ISesionActual sesion
 // ───────────────────────── Usuarios del gimnasio ─────────────────────────
 
 // Sucursales: las que tiene asignadas. Quien tiene el rol Administración usa todas, aunque no tenga ninguna marcada.
-public sealed record UsuarioDto(Guid Id, string Nombre, string Email, Guid? RolId, string? RolNombre, bool Activo, IReadOnlyList<Guid> Sucursales);
+public sealed record UsuarioDto(Guid Id, string Nombre, string NombreUsuario, string Email, Guid? RolId, string? RolNombre, bool Activo, IReadOnlyList<Guid> Sucursales);
 
 // Sucursales = null: al crear, la sucursal en la que trabaja quien lo crea; al editar, se dejan las que tiene.
-public sealed record CrearUsuarioDto(string Nombre, string Email, string Contrasena, Guid RolId, IReadOnlyList<Guid>? Sucursales = null);
+public sealed record CrearUsuarioDto(string Nombre, string NombreUsuario, string Email, string Contrasena, Guid RolId, IReadOnlyList<Guid>? Sucursales = null);
 
-public sealed record ActualizarUsuarioDto(string Nombre, string Email, Guid RolId, bool Activo, string? NuevaContrasena, IReadOnlyList<Guid>? Sucursales = null);
+public sealed record ActualizarUsuarioDto(string Nombre, string NombreUsuario, string Email, Guid RolId, bool Activo, string? NuevaContrasena, IReadOnlyList<Guid>? Sucursales = null);
 
 public interface IUsuariosService
 {
@@ -84,7 +84,7 @@ public interface IUsuariosService
 
 public sealed class UsuariosService(IAppDbContext db, ISesionActual sesion, IHasherContrasenas hasher) : IUsuariosService
 {
-    public const int LargoMinimoContrasena = 8;
+    public const int LargoMinimoContrasena = 10;
 
     public async Task<IReadOnlyList<UsuarioDto>> ListarAsync(CancellationToken ct)
     {
@@ -103,10 +103,10 @@ public sealed class UsuariosService(IAppDbContext db, ISesionActual sesion, IHas
     public async Task<UsuarioDto> CrearAsync(CrearUsuarioDto dto, CancellationToken ct)
     {
         var gimnasioId = sesion.ExigirGimnasio();
-        ValidarContrasena(dto.Contrasena);
         var rol = await RolAsync(dto.RolId, ct);
-        var usuario = Usuario.CrearDeGimnasio(gimnasioId, rol.Id, dto.Nombre, dto.Email, hasher.Hashear(dto.Contrasena));
-        await ExigirEmailLibreAsync(usuario.Email, null, ct);
+        var usuario = Usuario.CrearDeGimnasio(gimnasioId, rol.Id, dto.Nombre, dto.NombreUsuario, dto.Email, hasher.Hashear(dto.Contrasena));
+        ValidarContrasena(dto.Contrasena, usuario.NombreUsuario);
+        await ExigirDatosLibresAsync(usuario, null, ct);
         var sucursales = await ResolverSucursalesAsync(dto.Sucursales, [], rol, ct);
         db.Usuarios.Add(usuario);
         db.UsuariosSucursales.AddRange(sucursales.Select(s => new UsuarioSucursal { UsuarioId = usuario.Id, SucursalId = s }));
@@ -126,13 +126,13 @@ public sealed class UsuariosService(IAppDbContext db, ISesionActual sesion, IHas
         var dejaDeSerAdmin = await EsAdminAsync(usuario, ct) && usuario.Activo && (!rol.EsSistema || !dto.Activo);
         if (dejaDeSerAdmin) await ExigirOtroAdminActivoAsync(usuario.Id, ct);
 
-        usuario.ActualizarDatos(dto.Nombre, dto.Email);
-        await ExigirEmailLibreAsync(usuario.Email, id, ct);
+        usuario.ActualizarDatos(dto.Nombre, dto.NombreUsuario, dto.Email);
+        await ExigirDatosLibresAsync(usuario, id, ct);
         usuario.AsignarRol(rol);
         usuario.CambiarEstado(dto.Activo);
         if (!string.IsNullOrEmpty(dto.NuevaContrasena))
         {
-            ValidarContrasena(dto.NuevaContrasena);
+            ValidarContrasena(dto.NuevaContrasena, usuario.NombreUsuario);
             usuario.CambiarContrasena(hasher.Hashear(dto.NuevaContrasena));
         }
 
@@ -195,20 +195,29 @@ public sealed class UsuariosService(IAppDbContext db, ISesionActual sesion, IHas
         if (!otros) throw ExcepcionDeNegocio.Conflicto($"Tiene que quedar al menos una persona activa con el rol {Rol.NombreAdministracion}.");
     }
 
-    private async Task ExigirEmailLibreAsync(string email, Guid? excepto, CancellationToken ct)
+    private async Task ExigirDatosLibresAsync(Usuario usuario, Guid? excepto, CancellationToken ct)
     {
-        if (await db.Usuarios.AnyAsync(u => u.Email == email && u.Id != excepto, ct))
-            throw ExcepcionDeNegocio.Conflicto("Ya existe un usuario con ese email.");
+        if (await db.Usuarios.AnyAsync(u => u.NombreUsuario == usuario.NombreUsuario && u.Id != excepto, ct))
+            throw ExcepcionDeNegocio.Conflicto("Ese nombre de usuario ya está en uso. Elige otro.");
+        if (await db.Usuarios.AnyAsync(u => u.Email == usuario.Email && u.Id != excepto, ct))
+            throw ExcepcionDeNegocio.Conflicto("Ya existe un usuario con ese correo electrónico.");
     }
 
-    internal static void ValidarContrasena(string? contrasena)
+    // Contraseña segura: 10+ caracteres con mayúscula, minúscula y número, y que no sea el nombre de usuario.
+    // (En la base nunca se guarda: solo su hash BCrypt.)
+    internal static void ValidarContrasena(string? contrasena, string? nombreUsuario = null)
     {
         if (string.IsNullOrEmpty(contrasena) || contrasena.Length < LargoMinimoContrasena)
             throw new ExcepcionDeNegocio($"La contraseña debe tener al menos {LargoMinimoContrasena} caracteres.");
+        if (contrasena.Length > 72) throw new ExcepcionDeNegocio("La contraseña no puede pasar de 72 caracteres.");
+        if (!contrasena.Any(char.IsUpper) || !contrasena.Any(char.IsLower) || !contrasena.Any(char.IsDigit))
+            throw new ExcepcionDeNegocio("La contraseña debe tener mayúsculas, minúsculas y números.");
+        if (!string.IsNullOrEmpty(nombreUsuario) && contrasena.Contains(nombreUsuario, StringComparison.OrdinalIgnoreCase))
+            throw new ExcepcionDeNegocio("La contraseña no puede contener el nombre de usuario.");
     }
 
     private static UsuarioDto Mapear(Usuario u, IReadOnlyDictionary<Guid, string> roles, IReadOnlyList<Guid> sucursales)
-        => new(u.Id, u.Nombre, u.Email, u.RolId, u.RolId is { } r ? roles.GetValueOrDefault(r) : null, u.Activo, sucursales);
+        => new(u.Id, u.Nombre, u.NombreUsuario, u.Email, u.RolId, u.RolId is { } r ? roles.GetValueOrDefault(r) : null, u.Activo, sucursales);
 }
 
 // ───────────────────────── Roles y permisos ─────────────────────────

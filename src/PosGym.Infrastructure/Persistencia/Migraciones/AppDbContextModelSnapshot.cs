@@ -1222,6 +1222,12 @@ namespace PosGym.Infrastructure.Persistencia.Migraciones
                         .HasColumnType("character varying(80)")
                         .HasColumnName("nombre");
 
+                    b.Property<string>("NombreUsuario")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("character varying(30)")
+                        .HasColumnName("nombre_usuario");
+
                     b.Property<Guid?>("RolId")
                         .HasColumnType("uuid")
                         .HasColumnName("rol_id");
@@ -1235,6 +1241,10 @@ namespace PosGym.Infrastructure.Persistencia.Migraciones
 
                     b.HasIndex("GimnasioId")
                         .HasDatabaseName("ix_usuarios_gimnasio_id");
+
+                    b.HasIndex("NombreUsuario")
+                        .IsUnique()
+                        .HasDatabaseName("ix_usuarios_nombre_usuario");
 
                     b.HasIndex("RolId")
                         .HasDatabaseName("ix_usuarios_rol_id");

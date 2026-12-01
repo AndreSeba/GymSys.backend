@@ -64,6 +64,37 @@ public class AlumnoTests
     }
 
     [Fact]
+    public void VigenciaLibre_EmpiezaDondeTerminaLaActual_YTerminaEnLaFechaAcordada()
+    {
+        var alumno = NuevoAlumno();
+        alumno.AplicarMembresia(Mensual(), Hoy.AddDays(-25)); // vence en 4 días
+        var vencia = alumno.VigenteHasta!.Value;
+        var hastaAcordado = Hoy.AddMonths(3);
+        var (desde, hasta) = alumno.AplicarMembresia(Mensual(), null, Hoy, hastaAcordado);
+        Assert.Equal(vencia.AddDays(1), desde);
+        Assert.Equal(hastaAcordado, hasta);
+        Assert.Equal(hastaAcordado, alumno.VigenteHasta);
+    }
+
+    [Fact]
+    public void VigenciaLibre_RechazaFechaAnteriorAlInicio_OMuyLejana()
+    {
+        var alumno = NuevoAlumno();
+        Assert.Throws<ExcepcionDeNegocio>(() => alumno.AplicarMembresia(Mensual(), null, Hoy, Hoy.AddDays(-1)));
+        Assert.Throws<ExcepcionDeNegocio>(() => alumno.AplicarMembresia(Mensual(), null, Hoy, Hoy.AddYears(5)));
+    }
+
+    [Fact]
+    public void PlanLibre_CobraElMontoAcordado_ConSuVigencia()
+    {
+        var plan = Mensual();
+        var linea = CobroLinea.DePlanLibre(plan, null, Hoy, Hoy.AddMonths(3), 1100);
+        Assert.Equal(1100, linea.Subtotal);
+        Assert.Equal(Hoy.AddMonths(3), linea.VigenciaHasta);
+        Assert.Throws<ExcepcionDeNegocio>(() => CobroLinea.DePlanLibre(plan, null, Hoy, Hoy.AddMonths(3), 0));
+    }
+
+    [Fact]
     public void RenovarVencido_EmpiezaHoy()
     {
         var alumno = NuevoAlumno();

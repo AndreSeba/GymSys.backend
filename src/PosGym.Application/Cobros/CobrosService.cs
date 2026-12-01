@@ -6,7 +6,9 @@ using Microsoft.EntityFrameworkCore;
 namespace PosGym.Application.Cobros;
 
 // Clases + PrecioPorClase (solo en líneas de plan): se cobran N clases a un monto libre en vez del plan completo.
-public sealed record LineaNuevaDto(Guid? PlanId, Guid? ProductoId, int Cantidad = 1, Guid? HorarioId = null, int? Clases = null, decimal? PrecioPorClase = null);
+public sealed record LineaNuevaDto(Guid? PlanId, Guid? ProductoId, int Cantidad = 1, Guid? HorarioId = null, int? Clases = null, decimal? PrecioPorClase = null,
+    // MontoLibre + VigenteHasta (solo en planes con duración): lo que realmente pagó y hasta cuándo queda vigente.
+    decimal? MontoLibre = null, DateOnly? VigenteHasta = null);
 
 public sealed record PagoDto(MedioDePago Medio, decimal Monto);
 
@@ -105,6 +107,12 @@ public sealed class CobrosService(IAppDbContext db, INumeradorCobros numerador, 
         if (dto.Descuento is { Valor: > 0 }) sesion.ExigirPermiso(Permisos.CobrosDescuento, "aplicar descuentos");
         if (dto.OfertaId is not null && dto.Descuento is { Valor: > 0 })
             throw new ExcepcionDeNegocio("Aplica una oferta o un descuento manual, no los dos.");
+        var hayLibre = (dto.Lineas ?? []).Any(l => l.MontoLibre is not null || l.VigenteHasta is not null);
+        if (hayLibre)
+        {
+            sesion.ExigirPermiso(Permisos.CobrosDescuento, "cobrar un monto o una vigencia distintos a los del plan");
+            if (dto.OfertaId is not null) throw new ExcepcionDeNegocio("Una oferta no se combina con un monto libre.");
+        }
 
         var cobroId = await db.EnTransaccionAsync(async t =>
         {
@@ -200,6 +208,14 @@ public sealed class CobrosService(IAppDbContext db, INumeradorCobros numerador, 
                 {
                     // Sin duración: no crea ni mueve ninguna vigencia.
                     lineas.Add(CobroLinea.DePlanSinVigencia(plan, horario));
+                    continue;
+                }
+                if (pedida.MontoLibre is not null || pedida.VigenteHasta is not null)
+                {
+                    if (pedida.MontoLibre is not { } monto || pedida.VigenteHasta is not { } hastaLibre)
+                        throw new ExcepcionDeNegocio($"Para {plan.Nombre} indica el monto cobrado y hasta cuándo queda vigente.");
+                    var (dLibre, hLibre) = alumno!.AplicarMembresia(plan, horario, fecha.Hoy, hastaLibre);
+                    lineas.Add(CobroLinea.DePlanLibre(plan, horario, dLibre, hLibre, monto));
                     continue;
                 }
                 var (desde, hasta) = alumno!.AplicarMembresia(plan, horario, fecha.Hoy);

@@ -83,14 +83,23 @@ public class Alumno : IPerteneceAGimnasio
 
     public (DateOnly Desde, DateOnly Hasta) AplicarMembresia(Plan plan, DateOnly hoy) => AplicarMembresia(plan, null, hoy);
 
-    public (DateOnly Desde, DateOnly Hasta) AplicarMembresia(Plan plan, Horario? horario, DateOnly hoy)
+    // Un periodo pagado de más de esto no se acepta (evita un año mal tecleado).
+    public const int MaximoDiasVigenciaLibre = 800;
+
+    // hastaLibre: la vigencia que se acordó con la persona (3 meses por un precio, 2 semanas, etc.) en vez de la del plan.
+    public (DateOnly Desde, DateOnly Hasta) AplicarMembresia(Plan plan, Horario? horario, DateOnly hoy, DateOnly? hastaLibre = null)
     {
         if (!Activo) throw new ExcepcionDeNegocio($"{Nombre} está dado de baja. Reactívalo antes de cobrarle un plan.");
         if (horario is null && plan.Horarios.Count > 0) throw new ExcepcionDeNegocio($"Elige el horario de {plan.Nombre}.");
         if (horario is not null && plan.BuscarHorario(horario.Id) is null) throw new ExcepcionDeNegocio($"Ese horario no es del plan {plan.Nombre}.");
 
         var desde = InicioDeNuevaMembresia(hoy, plan.DisciplinaId);
-        var hasta = plan.CalcularFin(desde);
+        var hasta = hastaLibre ?? plan.CalcularFin(desde);
+        if (hastaLibre is not null)
+        {
+            if (hasta < desde) throw new ExcepcionDeNegocio($"La vigencia debe terminar el {desde:dd/MM/yyyy} o después (cuando empieza este periodo).");
+            if (hasta.DayNumber - desde.DayNumber > MaximoDiasVigenciaLibre) throw new ExcepcionDeNegocio("La vigencia no puede pasar de unos 2 años.");
+        }
 
         var membresia = MembresiaDe(plan.DisciplinaId);
         if (membresia is null)

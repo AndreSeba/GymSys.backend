@@ -235,6 +235,28 @@ public class CobroLinea
         };
     }
 
+    // Plan con el monto que realmente pagó la persona (p. ej. 3 meses por 1100): el periodo lo fija el que cobra.
+    public static CobroLinea DePlanLibre(Plan plan, Horario? horario, DateOnly desde, DateOnly hasta, decimal monto)
+    {
+        if (!plan.Activo) throw new ExcepcionDeNegocio($"El plan {plan.Nombre} está desactivado.");
+        if (monto <= 0 || monto > 100_000) throw new ExcepcionDeNegocio("El monto cobrado debe ser mayor a cero.");
+        var precio = Dinero.Redondear(monto);
+        return new CobroLinea
+        {
+            Tipo = TipoLinea.Plan,
+            PlanId = plan.Id,
+            DisciplinaId = plan.DisciplinaId,
+            HorarioId = horario?.Id,
+            HorarioTexto = horario?.Texto,
+            Descripcion = plan.Nombre,
+            Cantidad = 1,
+            PrecioUnitario = precio,
+            Subtotal = precio,
+            VigenciaDesde = desde,
+            VigenciaHasta = hasta,
+        };
+    }
+
     // Clases cobradas a un monto libre ("3 clases × Bs 60"): para quien paga por clase o no completa el plan
     // (embarazo avanzado, viaje, etc.). Como la clase suelta, no cubre ningún periodo ni mueve la vigencia.
     public const int MaximoClasesPorLinea = 99;

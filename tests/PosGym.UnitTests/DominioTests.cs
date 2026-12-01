@@ -389,3 +389,58 @@ public class AparienciaTests
         Assert.Throws<ExcepcionDeNegocio>(() => g.ActualizarComprobante(null, null, 70, true));
     }
 }
+
+public class TalleresYOfertasTests
+{
+    private static Plan PlanSinDuracion() => Plan.Crear("Taller", null, 100, 0, UnidadDuracion.SinDuracion);
+
+    [Fact]
+    public void Taller_ExigeSinDuracionYFechaDeInicio()
+    {
+        var plan = PlanSinDuracion();
+        plan.DefinirTaller(true, new DateOnly(2027, 1, 10), null, "Sábado 15:00", 10);
+        Assert.True(plan.EsTaller);
+        Assert.Equal(10, plan.Cupo);
+        Assert.Throws<ExcepcionDeNegocio>(() => PlanSinDuracion().DefinirTaller(true, null, null, null, null));
+        Assert.Throws<ExcepcionDeNegocio>(() => Plan.Crear("Mensual", null, 100, 1, UnidadDuracion.Meses).DefinirTaller(true, new DateOnly(2027, 1, 10), null, null, null));
+        Assert.Throws<ExcepcionDeNegocio>(() => PlanSinDuracion().DefinirTaller(true, new DateOnly(2027, 1, 10), new DateOnly(2027, 1, 9), null, null));
+        Assert.Throws<ExcepcionDeNegocio>(() => PlanSinDuracion().DefinirTaller(true, new DateOnly(2027, 1, 10), null, null, 0));
+    }
+
+    [Fact]
+    public void Taller_AlDesmarcarlo_LimpiaSusDatos_YSeCopia()
+    {
+        var plan = PlanSinDuracion();
+        plan.DefinirTaller(true, new DateOnly(2027, 1, 10), new DateOnly(2027, 1, 12), "Tarde", 5);
+        var copia = plan.Copiar(null);
+        Assert.True(copia.EsTaller);
+        Assert.Equal(5, copia.Cupo);
+        plan.DefinirTaller(false, null, null, null, null);
+        Assert.False(plan.EsTaller);
+        Assert.Null(plan.FechaInicio);
+        Assert.Null(plan.Cupo);
+    }
+
+    [Fact]
+    public void Oferta_Vigencia_YPlanes()
+    {
+        var plan = Guid.NewGuid();
+        var o = Oferta.Crear("Black Week", null, TipoDescuento.Porcentaje, 20, new DateOnly(2026, 11, 24), new DateOnly(2026, 11, 30), [plan]);
+        Assert.True(o.VigenteEn(new DateOnly(2026, 11, 24)));
+        Assert.True(o.VigenteEn(new DateOnly(2026, 11, 30)));
+        Assert.False(o.VigenteEn(new DateOnly(2026, 12, 1)));
+        Assert.True(o.AplicaA(plan));
+        Assert.False(o.AplicaA(Guid.NewGuid()));
+        o.CambiarEstado(false);
+        Assert.False(o.VigenteEn(new DateOnly(2026, 11, 25)));
+        Assert.True(Oferta.Crear("Todos", null, TipoDescuento.Monto, 5, null, null, null).AplicaA(Guid.NewGuid()));
+    }
+
+    [Theory]
+    [InlineData(TipoDescuento.Porcentaje, 0)]
+    [InlineData(TipoDescuento.Porcentaje, 101)]
+    [InlineData(TipoDescuento.Monto, 0)]
+    [InlineData(TipoDescuento.Monto, -3)]
+    public void Oferta_RechazaValoresInvalidos(TipoDescuento tipo, decimal valor)
+        => Assert.Throws<ExcepcionDeNegocio>(() => Oferta.Crear("X", null, tipo, valor, null, null, null));
+}

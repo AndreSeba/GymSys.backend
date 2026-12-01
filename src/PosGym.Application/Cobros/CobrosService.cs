@@ -18,7 +18,9 @@ public sealed record NuevoCobroDto(
     IReadOnlyList<LineaNuevaDto> Lineas,
     DescuentoDto? Descuento,
     IReadOnlyList<PagoDto> Pagos,
-    FacturaDto? Factura);
+    FacturaDto? Factura,
+    // Una oferta vigente de la sucursal: el descuento lo calcula el servidor sobre los planes a los que aplica.
+    Guid? OfertaId = null);
 
 public sealed record TicketLineaDto(string Descripcion, int Cantidad, decimal PrecioUnitario, decimal Subtotal, DateOnly? VigenciaDesde, DateOnly? VigenciaHasta, string? Horario);
 
@@ -100,6 +102,8 @@ public sealed class CobrosService(IAppDbContext db, INumeradorCobros numerador, 
         var sucursalId = sesion.ExigirSucursal();
         var usuarioId = sesion.ExigirUsuario();
         if (dto.Descuento is { Valor: > 0 }) sesion.ExigirPermiso(Permisos.CobrosDescuento, "aplicar descuentos");
+        if (dto.OfertaId is not null && dto.Descuento is { Valor: > 0 })
+            throw new ExcepcionDeNegocio("Aplica una oferta o un descuento manual, no los dos.");
 
         var cobroId = await db.EnTransaccionAsync(async t =>
         {
@@ -116,10 +120,13 @@ public sealed class CobrosService(IAppDbContext db, INumeradorCobros numerador, 
 
             var lineas = await ArmarLineasAsync(dto.Lineas ?? [], alumno, t);
             var numero = await numerador.SiguienteAsync(sucursalId, t);
+            var descuento = dto.OfertaId is { } ofertaId
+                ? await DescuentoDeOfertaAsync(ofertaId, lineas, t)
+                : dto.Descuento is { } d ? new Descuento(d.Tipo, d.Valor, d.Motivo) : null;
 
             var cobro = Cobro.Crear(
                 numero, turno, usuarioId, sesion.Nombre, alumno, lineas,
-                dto.Descuento is { } d ? new Descuento(d.Tipo, d.Valor, d.Motivo) : null,
+                descuento,
                 (dto.Pagos ?? []).Select(p => (p.Medio, p.Monto)).ToList(),
                 dto.Factura is { } f ? new DatosFactura(f.RazonSocial, f.Nit) : null,
                 fecha.Ahora);
@@ -130,6 +137,17 @@ public sealed class CobrosService(IAppDbContext db, INumeradorCobros numerador, 
         }, ct);
 
         return await TicketAsync(cobroId, ct);
+    }
+
+    // El descuento de una oferta se calcula solo sobre las líneas de los planes a los que aplica (no sobre productos).
+    private async Task<Descuento> DescuentoDeOfertaAsync(Guid ofertaId, IReadOnlyList<CobroLinea> lineas, CancellationToken ct)
+    {
+        var oferta = await db.Ofertas.FirstOrDefaultAsync(o => o.Id == ofertaId, ct) ?? throw ExcepcionDeNegocio.NoEncontrado("la oferta");
+        if (!oferta.VigenteEn(fecha.Hoy)) throw new ExcepcionDeNegocio($"La oferta {oferta.Nombre} no está vigente.");
+        var base_ = lineas.Where(l => l.PlanId is { } p && oferta.AplicaA(p)).Sum(l => l.Subtotal);
+        if (base_ <= 0) throw new ExcepcionDeNegocio($"La oferta {oferta.Nombre} no aplica a nada de este cobro.");
+        var monto = oferta.Tipo == TipoDescuento.Porcentaje ? Dinero.Redondear(base_ * oferta.Valor / 100m) : Math.Min(oferta.Valor, base_);
+        return new Descuento(TipoDescuento.Monto, monto, $"Oferta: {oferta.Nombre}");
     }
 
     // Arma las líneas en el orden recibido. Las de plan renuevan la membresía del alumno en esa disciplina
@@ -143,6 +161,7 @@ public sealed class CobrosService(IAppDbContext db, INumeradorCobros numerador, 
         var planes = await db.Planes.Include(p => p.Horarios).Where(p => planIds.Contains(p.Id)).ToDictionaryAsync(p => p.Id, ct);
         var productos = await db.Productos.Where(p => productoIds.Contains(p.Id)).ToDictionaryAsync(p => p.Id, ct);
 
+        var inscritos = await Catalogo.PlanesService.InscritosAsync(db, planes.Values.Where(p => p.EsTaller && p.Cupo != null).Select(p => p.Id).ToList(), ct);
         var lineas = new List<CobroLinea>(pedidas.Count);
         foreach (var pedida in pedidas)
         {
@@ -155,6 +174,12 @@ public sealed class CobrosService(IAppDbContext db, INumeradorCobros numerador, 
                 if (alumno is null && plan.TieneDuracion) throw new ExcepcionDeNegocio("Para cobrar un plan hay que elegir al alumno.");
                 if (pedida.Cantidad != 1) throw new ExcepcionDeNegocio("Un plan se cobra de a uno.");
                 if (!plan.Activo) throw new ExcepcionDeNegocio($"El plan {plan.Nombre} está desactivado.");
+                if (plan is { EsTaller: true, Cupo: { } cupo })
+                {
+                    var tomados = inscritos.GetValueOrDefault(plan.Id);
+                    if (tomados >= cupo) throw ExcepcionDeNegocio.Conflicto($"El taller {plan.Nombre} ya no tiene cupo ({cupo} inscritos).");
+                    inscritos[plan.Id] = tomados + 1;
+                }
                 // Si el plan tiene un solo horario, va ese; si tiene varios, hay que elegir.
                 var horario = pedida.HorarioId is { } horarioId
                     ? plan.BuscarHorario(horarioId) ?? throw new ExcepcionDeNegocio($"Ese horario no es del plan {plan.Nombre}.")

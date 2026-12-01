@@ -23,6 +23,18 @@ public class Plan : IPerteneceASucursal
     public UnidadDuracion DuracionUnidad { get; private set; }
     public bool Activo { get; private set; } = true;
 
+    public const int MaximoBytesImagen = 150_000;
+    public string? Imagen { get; private set; }
+
+    // Taller o curso extra: se cobra una vez (sin duración), tiene fecha propia y puede tener cupo.
+    public bool EsTaller { get; private set; }
+    public DateOnly? FechaInicio { get; private set; }
+    public DateOnly? FechaFin { get; private set; }
+    // Texto libre para el día y la hora del taller: "Sábado 15:00 a 18:00".
+    public string? DetalleHorario { get; private set; }
+    // Máximo de inscritos (null = sin límite).
+    public int? Cupo { get; private set; }
+
     // A qué disciplina pertenece (null = plan general, sin disciplina). Cada disciplina lleva su propia vigencia.
     public Guid? DisciplinaId { get; private set; }
 
@@ -59,6 +71,27 @@ public class Plan : IPerteneceASucursal
 
     public void CambiarEstado(bool activo) => Activo = activo;
 
+    public void CambiarImagen(string? dataUrl) => Imagen = Comun.Imagen.Validar(dataUrl, "La foto", MaximoBytesImagen);
+
+    // Se llama después de Actualizar: un taller no puede tener duración ni vigencia.
+    public void DefinirTaller(bool esTaller, DateOnly? inicio, DateOnly? fin, string? detalleHorario, int? cupo)
+    {
+        if (!esTaller)
+        {
+            EsTaller = false; FechaInicio = null; FechaFin = null; DetalleHorario = null; Cupo = null;
+            return;
+        }
+        if (TieneDuracion) throw new ExcepcionDeNegocio("Un taller se cobra una sola vez: elige 'sin duración'.");
+        if (inicio is null) throw new ExcepcionDeNegocio("El taller necesita su fecha de inicio.");
+        if (fin is { } f && f < inicio) throw new ExcepcionDeNegocio("La fecha de fin no puede ser anterior a la de inicio.");
+        if (cupo is <= 0 or > 1000) throw new ExcepcionDeNegocio("El cupo debe estar entre 1 y 1000.");
+        EsTaller = true;
+        FechaInicio = inicio;
+        FechaFin = fin;
+        DetalleHorario = Texto.Opcional(detalleHorario, "El horario del taller", 100);
+        Cupo = cupo;
+    }
+
     public const int MaximoHorarios = 20;
 
     // Reemplaza la lista de horarios: los que traen Id se actualizan, los nuevos se agregan y los que faltan se quitan.
@@ -91,6 +124,8 @@ public class Plan : IPerteneceASucursal
         var copia = Crear(Nombre, Descripcion, Precio, DuracionCantidad, DuracionUnidad, disciplinaId);
         copia.Activo = Activo;
         copia.CodigoProductoSin = CodigoProductoSin;
+        copia.Imagen = Imagen;
+        copia.DefinirTaller(EsTaller, FechaInicio, FechaFin, DetalleHorario, Cupo);
         copia.DefinirHorarios(_horarios.Select(h => ((Guid?)null, (IReadOnlyCollection<Sesion>)h.Sesiones.ToList())).ToList());
         return copia;
     }

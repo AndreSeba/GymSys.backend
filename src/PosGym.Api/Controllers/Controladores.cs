@@ -101,6 +101,9 @@ public sealed class PlanesController(IPlanesService planes) : ControllerBase
     [HttpPut("{id:guid}"), Permiso(P.CatalogoEditar)]
     public Task<PlanDto> Actualizar(Guid id, GuardarPlanDto dto, CancellationToken ct) => planes.ActualizarAsync(id, dto, ct);
 
+    [HttpPut("{id:guid}/imagen"), Permiso(P.CatalogoEditar), RequestSizeLimit(400_000)]
+    public Task<PlanDto> CambiarImagen(Guid id, ImagenDto dto, CancellationToken ct) => planes.CambiarImagenAsync(id, dto.DataUrl, ct);
+
     [HttpPut("{id:guid}/estado"), Permiso(P.CatalogoEditar)]
     public Task<PlanDto> CambiarEstado(Guid id, CambiarEstadoDto dto, CancellationToken ct) => planes.CambiarEstadoAsync(id, dto.Activo, ct);
 
@@ -124,6 +127,9 @@ public sealed class DisciplinasController(IDisciplinasService disciplinas) : Con
 
     [HttpPut("{id:guid}"), Permiso(P.CatalogoEditar)]
     public Task<DisciplinaDto> Actualizar(Guid id, GuardarDisciplinaDto dto, CancellationToken ct) => disciplinas.ActualizarAsync(id, dto, ct);
+
+    [HttpPut("{id:guid}/imagen"), Permiso(P.CatalogoEditar), RequestSizeLimit(400_000)]
+    public Task<DisciplinaDto> CambiarImagen(Guid id, ImagenDto dto, CancellationToken ct) => disciplinas.CambiarImagenAsync(id, dto.DataUrl, ct);
 
     [HttpPut("{id:guid}/estado"), Permiso(P.CatalogoEditar)]
     public Task<DisciplinaDto> CambiarEstado(Guid id, CambiarEstadoDto dto, CancellationToken ct) => disciplinas.CambiarEstadoAsync(id, dto.Activo, ct);
@@ -154,7 +160,7 @@ public sealed class ProductosController(IProductosService productos) : Controlle
 
     // La foto llega ya achicada desde el navegador; el tope de tamaño lo pone el dominio.
     [HttpPut("{id:guid}/imagen"), Permiso(P.CatalogoEditar), RequestSizeLimit(400_000)]
-    public Task<ProductoDto> CambiarImagen(Guid id, ImagenProductoDto dto, CancellationToken ct) => productos.CambiarImagenAsync(id, dto.DataUrl, ct);
+    public Task<ProductoDto> CambiarImagen(Guid id, ImagenDto dto, CancellationToken ct) => productos.CambiarImagenAsync(id, dto.DataUrl, ct);
 
     [HttpPost("{id:guid}/reponer"), Permiso(P.StockReponer)]
     public Task<ProductoDto> Reponer(Guid id, ReponerStockDto dto, CancellationToken ct) => productos.ReponerStockAsync(id, dto.Cantidad, ct);
@@ -336,4 +342,39 @@ public sealed class PlataformaController(IPlataformaService plataforma) : Contro
         await plataforma.CambiarEstadoAsync(id, dto.Activo, ct);
         return NoContent();
     }
+}
+
+[ApiController]
+[Route("api/ofertas")]
+public sealed class OfertasController(IOfertasService ofertas) : ControllerBase
+{
+    // La caja necesita ver las vigentes para proponer el descuento; editar es del catálogo.
+    [HttpGet, Permiso(P.CobrosCrear, P.CatalogoEditar, P.CajaOperar)]
+    public Task<IReadOnlyList<OfertaDto>> Listar([FromQuery] bool soloVigentes, CancellationToken ct) => ofertas.ListarAsync(soloVigentes, ct);
+
+    [HttpPost, Permiso(P.CatalogoEditar)]
+    public Task<OfertaDto> Crear(GuardarOfertaDto dto, CancellationToken ct) => ofertas.CrearAsync(dto, ct);
+
+    [HttpPut("{id:guid}"), Permiso(P.CatalogoEditar)]
+    public Task<OfertaDto> Actualizar(Guid id, GuardarOfertaDto dto, CancellationToken ct) => ofertas.ActualizarAsync(id, dto, ct);
+
+    [HttpPut("{id:guid}/estado"), Permiso(P.CatalogoEditar)]
+    public Task<OfertaDto> CambiarEstado(Guid id, CambiarEstadoDto dto, CancellationToken ct) => ofertas.CambiarEstadoAsync(id, dto.Activo, ct);
+
+    [HttpDelete("{id:guid}"), Permiso(P.CatalogoEditar)]
+    public async Task<IActionResult> Eliminar(Guid id, CancellationToken ct)
+    {
+        await ofertas.EliminarAsync(id, ct);
+        return NoContent();
+    }
+}
+
+// Lo que ve el público al escanear el QR (sin iniciar sesión).
+[ApiController]
+[Route("api/publico")]
+public sealed class PublicoController(IPublicoService publico) : ControllerBase
+{
+    [AllowAnonymous]
+    [HttpGet("{sucursalId:guid}")]
+    public Task<PaginaPublicaDto> Pagina(Guid sucursalId, CancellationToken ct) => publico.ObtenerAsync(sucursalId, ct);
 }

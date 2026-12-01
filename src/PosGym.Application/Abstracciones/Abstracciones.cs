@@ -16,6 +16,7 @@ public interface IAppDbContext
     DbSet<Alumno> Alumnos { get; }
     DbSet<Plan> Planes { get; }
     DbSet<Disciplina> Disciplinas { get; }
+    DbSet<Oferta> Ofertas { get; }
     DbSet<Membresia> Membresias { get; }
     DbSet<PeriodoImportado> PeriodosImportados { get; }
     DbSet<Producto> Productos { get; }

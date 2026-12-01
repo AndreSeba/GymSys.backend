@@ -165,6 +165,19 @@ internal sealed class HorarioConfiguracion : IEntityTypeConfiguration<Horario>
     }
 }
 
+internal sealed class OfertaConfiguracion : IEntityTypeConfiguration<Oferta>
+{
+    public void Configure(EntityTypeBuilder<Oferta> b)
+    {
+        b.ToTable("ofertas");
+        b.Property(x => x.Nombre).HasMaxLength(80);
+        b.Property(x => x.Descripcion).HasMaxLength(300);
+        b.HasOne<Gimnasio>().WithMany().HasForeignKey(x => x.GimnasioId).OnDelete(DeleteBehavior.Restrict);
+        b.HasOne<Sucursal>().WithMany().HasForeignKey(x => x.SucursalId).OnDelete(DeleteBehavior.Restrict);
+        b.HasIndex(x => x.SucursalId);
+    }
+}
+
 internal sealed class PlanConfiguracion : IEntityTypeConfiguration<Plan>
 {
     public void Configure(EntityTypeBuilder<Plan> b)
@@ -173,6 +186,7 @@ internal sealed class PlanConfiguracion : IEntityTypeConfiguration<Plan>
         b.Property(x => x.Nombre).HasMaxLength(80);
         b.Property(x => x.Descripcion).HasMaxLength(200);
         b.Property(x => x.CodigoProductoSin).HasMaxLength(20);
+        b.Property(x => x.DetalleHorario).HasMaxLength(100);
         b.Ignore(x => x.DuracionTexto);
         b.HasOne<Gimnasio>().WithMany().HasForeignKey(x => x.GimnasioId).OnDelete(DeleteBehavior.Restrict);
         b.HasOne<Disciplina>().WithMany().HasForeignKey(x => x.DisciplinaId).OnDelete(DeleteBehavior.Restrict);

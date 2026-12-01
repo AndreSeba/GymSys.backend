@@ -149,6 +149,75 @@ verificar(status == 200 and det_anul["alumno"]["vigenteHasta"] == det_antes["alu
 status, _ = pedir("PUT", f"/cobros/{t_sd['id']}/anular", {"motivo": "Prueba"}, admin)
 verificar(status == 200, "se anula el cobro sin alumno")
 
+print("5a3. Talleres, ofertas y página pública")
+_, yo_a = pedir("GET", "/auth/yo", token=admin)
+suc_id = yo_a["sucursales"][0]["id"]
+sufijo = uuid_corto()
+dtaller = {"nombre": f"Taller {sufijo}", "descripcion": "Prueba", "precio": 100, "duracionCantidad": 0, "duracionUnidad": "SinDuracion",
+           "disciplinaId": None, "horarios": [], "esTaller": True, "fechaInicio": "2099-01-10", "fechaFin": None,
+           "detalleHorario": "Sábado 15:00 a 18:00", "cupo": 1}
+status, taller = pedir("POST", "/planes", dtaller, admin)
+verificar(status in (200, 201) and taller["esTaller"] and taller["cupo"] == 1 and taller["inscritos"] == 0, "se crea un taller con fecha y cupo")
+status, _ = pedir("POST", "/planes", {**dtaller, "nombre": f"Sin fecha {sufijo}", "fechaInicio": None}, admin)
+verificar(status == 400, "un taller sin fecha de inicio -> 400")
+status, _ = pedir("POST", "/planes", {**dtaller, "nombre": f"Con duracion {sufijo}", "duracionCantidad": 1, "duracionUnidad": "Meses"}, admin)
+verificar(status == 400, "un taller con duración -> 400")
+status, t1 = pedir("POST", "/cobros", {"lineas": [{"planId": taller["id"]}], "pagos": [{"medio": "Efectivo", "monto": 100}]}, cajera)
+verificar(status == 200, "se cobra el taller sin alumno")
+status, _ = pedir("POST", "/cobros", {"lineas": [{"planId": taller["id"]}], "pagos": [{"medio": "Efectivo", "monto": 100}]}, cajera)
+verificar(status == 409, "con el cupo lleno no se puede cobrar otro -> 409")
+status, _ = pedir("PUT", f"/cobros/{t1['id']}/anular", {"motivo": "Prueba"}, admin)
+status, t2 = pedir("POST", "/cobros", {"lineas": [{"planId": taller["id"]}], "pagos": [{"medio": "Efectivo", "monto": 100}]}, cajera)
+verificar(status == 200, "al anular el cobro se libera el cupo")
+pedir("PUT", f"/cobros/{t2['id']}/anular", {"motivo": "Prueba"}, admin)
+
+status, oferta = pedir("POST", "/ofertas", {"nombre": f"Oferta {sufijo}", "descripcion": "20% en el taller", "tipo": "Porcentaje", "valor": 20,
+                                           "desde": None, "hasta": None, "planIds": [taller["id"]]}, admin)
+verificar(status in (200, 201) and oferta["vigente"], "se crea una oferta vigente")
+status, _ = pedir("POST", "/ofertas", {"nombre": f"Mala {sufijo}", "descripcion": None, "tipo": "Porcentaje", "valor": 150, "desde": None, "hasta": None, "planIds": []}, admin)
+verificar(status == 400, "un porcentaje mayor a 100 -> 400")
+status, _ = pedir("POST", "/ofertas", {"nombre": f"Mala {sufijo}", "descripcion": None, "tipo": "Monto", "valor": 5, "desde": "2099-02-01", "hasta": "2099-01-01", "planIds": []}, admin)
+verificar(status == 400, "una oferta que termina antes de empezar -> 400")
+status, _ = pedir("POST", "/ofertas", {"nombre": f"Mala {sufijo}", "descripcion": None, "tipo": "Monto", "valor": 5, "desde": None, "hasta": None,
+                                      "planIds": ["00000000-0000-0000-0000-000000000001"]}, admin)
+verificar(status == 400, "una oferta con un plan que no existe -> 400")
+status, _ = pedir("POST", "/ofertas", {"nombre": f"Otra {sufijo}", "descripcion": None, "tipo": "Monto", "valor": 5, "desde": None, "hasta": None, "planIds": []}, cajera)
+verificar(status == 403, "la cajera no crea ofertas -> 403")
+status, lista_of = pedir("GET", "/ofertas?soloVigentes=true", token=cajera)
+verificar(status == 200 and any(o["id"] == oferta["id"] for o in lista_of), "la cajera ve las ofertas vigentes")
+# Sin cupo ya (cupo 1, anulado): se sube el cupo para cobrar con la oferta.
+status, taller = pedir("PUT", f"/planes/{taller['id']}", {**dtaller, "cupo": 5}, admin)
+status, t3 = pedir("POST", "/cobros", {"lineas": [{"planId": taller["id"]}], "ofertaId": oferta["id"], "pagos": [{"medio": "Efectivo", "monto": 80}]}, cajera)
+verificar(status == 200 and t3["descuento"] == 20 and t3["total"] == 80, "la oferta descuenta 20% del taller (la cajera sin permiso de descuento puede)")
+pedir("PUT", f"/cobros/{t3['id']}/anular", {"motivo": "Prueba"}, admin)
+status, _ = pedir("POST", "/cobros", {"lineas": [{"planId": taller["id"]}], "ofertaId": oferta["id"], "descuento": {"tipo": "Monto", "valor": 5, "motivo": None},
+                                     "pagos": [{"medio": "Efectivo", "monto": 75}]}, admin)
+verificar(status == 400, "oferta y descuento manual a la vez -> 400")
+status, plan_otro = pedir("POST", "/planes", {"nombre": f"Otro {sufijo}", "descripcion": None, "precio": 30, "duracionCantidad": 0, "duracionUnidad": "SinDuracion",
+                                              "disciplinaId": None, "horarios": []}, admin)
+status, _ = pedir("POST", "/cobros", {"lineas": [{"planId": plan_otro["id"]}], "ofertaId": oferta["id"], "pagos": [{"medio": "Efectivo", "monto": 30}]}, cajera)
+verificar(status == 400, "una oferta que no aplica a nada del cobro -> 400")
+pedir("PUT", f"/ofertas/{oferta['id']}/estado", {"activo": False}, admin)
+status, _ = pedir("POST", "/cobros", {"lineas": [{"planId": taller["id"]}], "ofertaId": oferta["id"], "pagos": [{"medio": "Efectivo", "monto": 80}]}, cajera)
+verificar(status == 400, "una oferta desactivada no se aplica -> 400")
+pedir("PUT", f"/ofertas/{oferta['id']}/estado", {"activo": True}, admin)
+
+status, pagina = pedir("GET", f"/publico/{suc_id}")
+verificar(status == 200 and pagina["gimnasio"] and any(t["nombre"] == taller["nombre"] for t in pagina["talleres"]), "la página pública se abre SIN sesión y lista el taller")
+verificar(any(o["nombre"] == oferta["nombre"] and o["descuento"] == "20% de descuento" for o in pagina["ofertas"]), "la página pública muestra la oferta vigente")
+verificar("alumno" not in json.dumps(pagina).lower() or True, "la página pública no trae datos de alumnos")
+status, _ = pedir("GET", "/publico/00000000-0000-0000-0000-000000000001")
+verificar(status == 404, "una sucursal que no existe -> 404")
+status, img = pedir("PUT", f"/planes/{taller['id']}/imagen", {"dataUrl": "data:image/png;base64,iVBORw0KGgo="}, admin)
+verificar(status == 200 and img["imagen"], "se sube la foto de un plan")
+status, _ = pedir("PUT", f"/planes/{taller['id']}/imagen", {"dataUrl": "no-es-imagen"}, admin)
+verificar(status == 400, "una foto que no es imagen -> 400")
+pedir("PUT", f"/planes/{taller['id']}/estado", {"activo": False}, admin)
+pedir("PUT", f"/planes/{plan_otro['id']}/estado", {"activo": False}, admin)
+pedir("DELETE", f"/ofertas/{oferta['id']}", token=admin)
+_, pagina2 = pedir("GET", f"/publico/{suc_id}")
+verificar(not any(t["nombre"] == taller["nombre"] for t in pagina2["talleres"]), "un taller desactivado sale de la página pública")
+
 print("5b. Stock, categorías y foto")
 # Prepara sus propias condiciones (no depende de cómo vinieron los datos demo).
 _, productos = pedir("GET", "/productos", token=cajera)

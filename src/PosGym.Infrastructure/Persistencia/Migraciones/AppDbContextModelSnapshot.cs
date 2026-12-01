@@ -413,6 +413,10 @@ namespace PosGym.Infrastructure.Persistencia.Migraciones
                         .HasColumnType("uuid")
                         .HasColumnName("gimnasio_id");
 
+                    b.Property<string>("Imagen")
+                        .HasColumnType("text")
+                        .HasColumnName("imagen");
+
                     b.Property<string>("Nombre")
                         .IsRequired()
                         .HasMaxLength(60)
@@ -692,6 +696,72 @@ namespace PosGym.Infrastructure.Persistencia.Migraciones
                     b.ToTable("membresias", "posgym");
                 });
 
+            modelBuilder.Entity("PosGym.Domain.Entidades.Oferta", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<bool>("Activa")
+                        .HasColumnType("boolean")
+                        .HasColumnName("activa");
+
+                    b.Property<string>("Descripcion")
+                        .HasMaxLength(300)
+                        .HasColumnType("character varying(300)")
+                        .HasColumnName("descripcion");
+
+                    b.Property<DateOnly?>("Desde")
+                        .HasColumnType("date")
+                        .HasColumnName("desde");
+
+                    b.Property<Guid>("GimnasioId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("gimnasio_id");
+
+                    b.Property<DateOnly?>("Hasta")
+                        .HasColumnType("date")
+                        .HasColumnName("hasta");
+
+                    b.Property<string>("Nombre")
+                        .IsRequired()
+                        .HasMaxLength(80)
+                        .HasColumnType("character varying(80)")
+                        .HasColumnName("nombre");
+
+                    b.PrimitiveCollection<List<Guid>>("PlanIds")
+                        .IsRequired()
+                        .HasColumnType("uuid[]")
+                        .HasColumnName("plan_ids");
+
+                    b.Property<Guid>("SucursalId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("sucursal_id");
+
+                    b.Property<string>("Tipo")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasColumnName("tipo");
+
+                    b.Property<decimal>("Valor")
+                        .HasPrecision(12, 2)
+                        .HasColumnType("numeric(12,2)")
+                        .HasColumnName("valor");
+
+                    b.HasKey("Id")
+                        .HasName("pk_ofertas");
+
+                    b.HasIndex("GimnasioId")
+                        .HasDatabaseName("ix_ofertas_gimnasio_id");
+
+                    b.HasIndex("SucursalId")
+                        .HasDatabaseName("ix_ofertas_sucursal_id");
+
+                    b.ToTable("ofertas", "posgym");
+                });
+
             modelBuilder.Entity("PosGym.Domain.Entidades.PeriodoImportado", b =>
                 {
                     b.Property<Guid>("Id")
@@ -770,10 +840,19 @@ namespace PosGym.Infrastructure.Persistencia.Migraciones
                         .HasColumnType("character varying(20)")
                         .HasColumnName("codigo_producto_sin");
 
+                    b.Property<int?>("Cupo")
+                        .HasColumnType("integer")
+                        .HasColumnName("cupo");
+
                     b.Property<string>("Descripcion")
                         .HasMaxLength(200)
                         .HasColumnType("character varying(200)")
                         .HasColumnName("descripcion");
+
+                    b.Property<string>("DetalleHorario")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)")
+                        .HasColumnName("detalle_horario");
 
                     b.Property<Guid?>("DisciplinaId")
                         .HasColumnType("uuid")
@@ -789,9 +868,25 @@ namespace PosGym.Infrastructure.Persistencia.Migraciones
                         .HasColumnType("character varying(20)")
                         .HasColumnName("duracion_unidad");
 
+                    b.Property<bool>("EsTaller")
+                        .HasColumnType("boolean")
+                        .HasColumnName("es_taller");
+
+                    b.Property<DateOnly?>("FechaFin")
+                        .HasColumnType("date")
+                        .HasColumnName("fecha_fin");
+
+                    b.Property<DateOnly?>("FechaInicio")
+                        .HasColumnType("date")
+                        .HasColumnName("fecha_inicio");
+
                     b.Property<Guid>("GimnasioId")
                         .HasColumnType("uuid")
                         .HasColumnName("gimnasio_id");
+
+                    b.Property<string>("Imagen")
+                        .HasColumnType("text")
+                        .HasColumnName("imagen");
 
                     b.Property<string>("Nombre")
                         .IsRequired()
@@ -1327,6 +1422,23 @@ namespace PosGym.Infrastructure.Persistencia.Migraciones
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired()
                         .HasConstraintName("fk_membresias_gimnasios_gimnasio_id");
+                });
+
+            modelBuilder.Entity("PosGym.Domain.Entidades.Oferta", b =>
+                {
+                    b.HasOne("PosGym.Domain.Entidades.Gimnasio", null)
+                        .WithMany()
+                        .HasForeignKey("GimnasioId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_ofertas_gimnasios_gimnasio_id");
+
+                    b.HasOne("PosGym.Domain.Entidades.Sucursal", null)
+                        .WithMany()
+                        .HasForeignKey("SucursalId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_ofertas_sucursales_sucursal_id");
                 });
 
             modelBuilder.Entity("PosGym.Domain.Entidades.PeriodoImportado", b =>

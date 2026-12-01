@@ -5,7 +5,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace PosGym.Application.Catalogo;
 
-public sealed record DisciplinaDto(Guid Id, string Nombre, string? Descripcion, int DuracionClaseMinutos, bool EvitarChoques, bool Activa, int Planes, int AlumnosVigentes);
+public sealed record DisciplinaDto(Guid Id, string Nombre, string? Descripcion, int DuracionClaseMinutos, bool EvitarChoques, bool Activa, int Planes, int AlumnosVigentes, string? Imagen);
 
 public sealed record GuardarDisciplinaDto(string Nombre, string? Descripcion, int DuracionClaseMinutos, bool EvitarChoques);
 
@@ -22,6 +22,7 @@ public interface IDisciplinasService
     Task<DisciplinaDto> CrearAsync(GuardarDisciplinaDto dto, CancellationToken ct);
     Task<DisciplinaDto> ActualizarAsync(Guid id, GuardarDisciplinaDto dto, CancellationToken ct);
     Task<DisciplinaDto> CambiarEstadoAsync(Guid id, bool activa, CancellationToken ct);
+    Task<DisciplinaDto> CambiarImagenAsync(Guid id, string? dataUrl, CancellationToken ct);
     Task EliminarAsync(Guid id, CancellationToken ct);
 }
 
@@ -65,6 +66,14 @@ public sealed class DisciplinasService(IAppDbContext db, IFechaLocal fecha) : ID
         return Mapear(disciplina, await ConteosAsync(ct));
     }
 
+    public async Task<DisciplinaDto> CambiarImagenAsync(Guid id, string? dataUrl, CancellationToken ct)
+    {
+        var disciplina = await BuscarAsync(id, ct);
+        disciplina.CambiarImagen(dataUrl);
+        await db.SaveChangesAsync(ct);
+        return Mapear(disciplina, await ConteosAsync(ct));
+    }
+
     // Con planes o alumnos que la usaron, no se borra: se desactiva.
     public async Task EliminarAsync(Guid id, CancellationToken ct)
     {
@@ -101,7 +110,7 @@ public sealed class DisciplinasService(IAppDbContext db, IFechaLocal fecha) : ID
 
     private static DisciplinaDto Mapear(Disciplina d, (Dictionary<Guid, int> Planes, Dictionary<Guid, int> Alumnos) conteos)
         => new(d.Id, d.Nombre, d.Descripcion, d.DuracionClaseMinutos, d.EvitarChoques, d.Activa,
-            conteos.Planes.GetValueOrDefault(d.Id), conteos.Alumnos.GetValueOrDefault(d.Id));
+            conteos.Planes.GetValueOrDefault(d.Id), conteos.Alumnos.GetValueOrDefault(d.Id), d.Imagen);
 }
 
 // Horarios: conversión desde/hacia los DTO y la regla de que no se crucen dentro de la disciplina.

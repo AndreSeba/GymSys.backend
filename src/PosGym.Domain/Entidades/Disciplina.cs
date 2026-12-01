@@ -18,6 +18,8 @@ public class Disciplina : IPerteneceASucursal
     // Si está activo, los horarios de esta disciplina no pueden cruzarse entre sí (por ejemplo, una sola sala o una sola instructora).
     public bool EvitarChoques { get; private set; } = true;
     public bool Activa { get; private set; } = true;
+    public const int MaximoBytesImagen = 150_000;
+    public string? Imagen { get; private set; }
 
     private Disciplina() { }
 
@@ -39,11 +41,14 @@ public class Disciplina : IPerteneceASucursal
 
     public void CambiarEstado(bool activa) => Activa = activa;
 
+    public void CambiarImagen(string? dataUrl) => Imagen = Comun.Imagen.Validar(dataUrl, "La foto", MaximoBytesImagen);
+
     // Una copia para otra sucursal (al crearla "copiando el catálogo de" otra). La sucursal la completa quien la guarda.
     public Disciplina Copiar()
     {
         var copia = Crear(Nombre, Descripcion, DuracionClaseMinutos, EvitarChoques);
         copia.Activa = Activa;
+        copia.Imagen = Imagen;
         return copia;
     }
 

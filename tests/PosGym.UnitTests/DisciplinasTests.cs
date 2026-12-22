@@ -152,4 +152,55 @@ public class HorariosYDisciplinasTests
         Assert.Equal("Lun, Mié y Vie 7:00", unica.HorarioTexto);
         Assert.Equal(2, alumno.MembresiasPagadas);
     }
+
+    [Fact]
+    public void Membresia_PagoTardeQueSiguioViniendo_MantieneElCiclo()
+    {
+        // Vencía el 15/12 y paga el 20/12. Si siguió viniendo, el mes nuevo va del 16/12 al 15/01.
+        var alumno = Alumno.Crear("Ana", null, null, null, null, null, null, DateTimeOffset.UtcNow);
+        var plan = PlanCon("Mes completo", null, Clases("LXV", "7:00"));
+        alumno.AplicarMembresia(plan, plan.Horarios[0], new DateOnly(2026, 11, 16));
+        Assert.Equal(new DateOnly(2026, 12, 15), alumno.MembresiaDe(null)!.VigenteHasta);
+
+        var pago = new DateOnly(2026, 12, 20);
+        var (desde, hasta) = alumno.AplicarMembresia(plan, plan.Horarios[0], pago, desdeManual: new DateOnly(2026, 12, 16));
+        Assert.Equal(new DateOnly(2026, 12, 16), desde);
+        Assert.Equal(new DateOnly(2027, 1, 15), hasta);
+        // Sin corte: el periodo continuo sigue contando desde el inicio original.
+        Assert.Equal(new DateOnly(2026, 11, 16), alumno.MembresiaDe(null)!.VigenteDesde);
+    }
+
+    [Fact]
+    public void Membresia_PagoTardeSinFechaManual_EmpiezaElDiaQuePaga()
+    {
+        var alumno = Alumno.Crear("Ana", null, null, null, null, null, null, DateTimeOffset.UtcNow);
+        var plan = PlanCon("Mes completo", null, Clases("LXV", "7:00"));
+        alumno.AplicarMembresia(plan, plan.Horarios[0], new DateOnly(2026, 11, 16));
+        var (desde, hasta) = alumno.AplicarMembresia(plan, plan.Horarios[0], new DateOnly(2026, 12, 20));
+        Assert.Equal(new DateOnly(2026, 12, 20), desde);
+        Assert.Equal(new DateOnly(2027, 1, 19), hasta);
+        Assert.Equal(new DateOnly(2026, 12, 20), alumno.MembresiaDe(null)!.VigenteDesde);
+    }
+
+    [Fact]
+    public void Membresia_FechaManual_NoPisaElPeriodoAnteriorNiQuedaVencida()
+    {
+        var alumno = Alumno.Crear("Ana", null, null, null, null, null, null, DateTimeOffset.UtcNow);
+        var plan = PlanCon("Mes completo", null, Clases("LXV", "7:00"));
+        alumno.AplicarMembresia(plan, plan.Horarios[0], new DateOnly(2026, 11, 16));
+        var pago = new DateOnly(2026, 12, 20);
+        // Empieza dentro del periodo ya pagado.
+        Assert.Throws<ExcepcionDeNegocio>(() => alumno.AplicarMembresia(plan, plan.Horarios[0], pago, desdeManual: new DateOnly(2026, 12, 10)));
+        // Un periodo que ya habría terminado antes de hoy.
+        Assert.Throws<ExcepcionDeNegocio>(() => alumno.AplicarMembresia(plan, plan.Horarios[0], new DateOnly(2027, 2, 20), desdeManual: new DateOnly(2026, 12, 16)));
+    }
+
+    [Fact]
+    public void LineaDePlan_LaNotaQuedaEnLaDescripcion()
+    {
+        var plan = PlanCon("Mes completo", null, Clases("LXV", "7:00"));
+        var linea = CobroLinea.DePlanLibre(plan, plan.Horarios[0], Hoy, Hoy.AddDays(13), 190, "  pagó medio mes ");
+        Assert.Equal("Mes completo · pagó medio mes", linea.Descripcion);
+        Assert.Equal("Mes completo", CobroLinea.DePlan(plan, plan.Horarios[0], Hoy, Hoy.AddDays(29), "  ").Descripcion);
+    }
 }

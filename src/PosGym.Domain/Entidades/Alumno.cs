@@ -86,20 +86,36 @@ public class Alumno : IPerteneceAGimnasio
     // Un periodo pagado de más de esto no se acepta (evita un año mal tecleado).
     public const int MaximoDiasVigenciaLibre = 800;
 
+    // Hasta cuántos días atrás puede empezar un periodo puesto a mano (p. ej. siguió viniendo después de vencer).
+    public const int MaximoDiasInicioAtras = 92;
+    public const int MaximoDiasInicioAdelante = 92;
+
     // hastaLibre: la vigencia que se acordó con la persona (3 meses por un precio, 2 semanas, etc.) en vez de la del plan.
-    public (DateOnly Desde, DateOnly Hasta) AplicarMembresia(Plan plan, Horario? horario, DateOnly hoy, DateOnly? hastaLibre = null)
+    // desdeManual: cuándo empieza el periodo, en vez del cálculo automático. Sirve para mantener el ciclo de quien
+    // pagó tarde pero siguió viniendo (vencía el 15, paga el 20: el mes nuevo va del 16 al 15).
+    public (DateOnly Desde, DateOnly Hasta) AplicarMembresia(Plan plan, Horario? horario, DateOnly hoy, DateOnly? hastaLibre = null, DateOnly? desdeManual = null)
     {
         if (!Activo) throw new ExcepcionDeNegocio($"{Nombre} está dado de baja. Reactívalo antes de cobrarle un plan.");
         if (horario is null && plan.Horarios.Count > 0) throw new ExcepcionDeNegocio($"Elige el horario de {plan.Nombre}.");
         if (horario is not null && plan.BuscarHorario(horario.Id) is null) throw new ExcepcionDeNegocio($"Ese horario no es del plan {plan.Nombre}.");
 
-        var desde = InicioDeNuevaMembresia(hoy, plan.DisciplinaId);
+        var anterior = MembresiaDe(plan.DisciplinaId);
+        var desde = desdeManual ?? InicioDeNuevaMembresia(hoy, plan.DisciplinaId);
+        if (desdeManual is { } dm)
+        {
+            if (anterior is not null && dm <= anterior.VigenteHasta)
+                throw new ExcepcionDeNegocio($"El periodo nuevo debe empezar después del {anterior.VigenteHasta:dd/MM/yyyy}, cuando termina el anterior.");
+            if (dm.DayNumber < hoy.DayNumber - MaximoDiasInicioAtras) throw new ExcepcionDeNegocio("La fecha de inicio es demasiado antigua.");
+            if (dm.DayNumber > hoy.DayNumber + MaximoDiasInicioAdelante) throw new ExcepcionDeNegocio("La fecha de inicio está demasiado adelante.");
+        }
         var hasta = hastaLibre ?? plan.CalcularFin(desde);
         if (hastaLibre is not null)
         {
             if (hasta < desde) throw new ExcepcionDeNegocio($"La vigencia debe terminar el {desde:dd/MM/yyyy} o después (cuando empieza este periodo).");
             if (hasta.DayNumber - desde.DayNumber > MaximoDiasVigenciaLibre) throw new ExcepcionDeNegocio("La vigencia no puede pasar de unos 2 años.");
         }
+        if (desdeManual is not null && hasta < hoy)
+            throw new ExcepcionDeNegocio($"Empezando el {desde:dd/MM/yyyy}, ese periodo ya habría vencido el {hasta:dd/MM/yyyy}.");
 
         var membresia = MembresiaDe(plan.DisciplinaId);
         if (membresia is null)
@@ -107,8 +123,10 @@ public class Alumno : IPerteneceAGimnasio
             membresia = new Membresia(this, plan.DisciplinaId);
             _membresias.Add(membresia);
         }
-        // Si renueva sin cortar, se mantiene la fecha original de inicio del periodo continuo.
-        var inicio = membresia.VigenteHasta >= hoy ? membresia.VigenteDesde : desde;
+        // Si renueva sin cortar (todavía vigente, o el periodo nuevo empieza justo al día siguiente), se mantiene
+        // la fecha original de inicio del periodo continuo.
+        var sinCorte = anterior is not null && (membresia.VigenteHasta >= hoy || desde == membresia.VigenteHasta.AddDays(1));
+        var inicio = sinCorte ? membresia.VigenteDesde : desde;
         membresia.Asignar(plan.Id, plan.Nombre, horario?.Id, horario?.Texto, inicio, hasta);
 
         MembresiasPagadas++;

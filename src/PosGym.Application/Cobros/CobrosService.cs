@@ -8,7 +8,10 @@ namespace PosGym.Application.Cobros;
 // Clases + PrecioPorClase (solo en líneas de plan): se cobran N clases a un monto libre en vez del plan completo.
 public sealed record LineaNuevaDto(Guid? PlanId, Guid? ProductoId, int Cantidad = 1, Guid? HorarioId = null, int? Clases = null, decimal? PrecioPorClase = null,
     // MontoLibre + VigenteHasta (solo en planes con duración): lo que realmente pagó y hasta cuándo queda vigente.
-    decimal? MontoLibre = null, DateOnly? VigenteHasta = null);
+    decimal? MontoLibre = null, DateOnly? VigenteHasta = null,
+    // VigenteDesde: cuándo empieza el periodo, en vez del cálculo automático (siguió viniendo después de vencer).
+    // Nota: detalle corto que queda en el ticket ("pagó medio mes").
+    DateOnly? VigenteDesde = null, string? Nota = null);
 
 public sealed record PagoDto(MedioDePago Medio, decimal Monto);
 
@@ -210,16 +213,20 @@ public sealed class CobrosService(IAppDbContext db, INumeradorCobros numerador, 
                     lineas.Add(CobroLinea.DePlanSinVigencia(plan, horario));
                     continue;
                 }
+                // Empezar más tarde de lo que toca le regala días: eso requiere el mismo permiso que un descuento.
+                // Empezar antes (mantener el ciclo de quien siguió viniendo) lo puede hacer cualquiera que cobra.
+                if (pedida.VigenteDesde is { } desdePedido && desdePedido > alumno!.InicioDeNuevaMembresia(fecha.Hoy, plan.DisciplinaId))
+                    sesion.ExigirPermiso(Permisos.CobrosDescuento, "hacer empezar un periodo más adelante");
                 if (pedida.MontoLibre is not null || pedida.VigenteHasta is not null)
                 {
                     if (pedida.MontoLibre is not { } monto || pedida.VigenteHasta is not { } hastaLibre)
                         throw new ExcepcionDeNegocio($"Para {plan.Nombre} indica el monto cobrado y hasta cuándo queda vigente.");
-                    var (dLibre, hLibre) = alumno!.AplicarMembresia(plan, horario, fecha.Hoy, hastaLibre);
-                    lineas.Add(CobroLinea.DePlanLibre(plan, horario, dLibre, hLibre, monto));
+                    var (dLibre, hLibre) = alumno!.AplicarMembresia(plan, horario, fecha.Hoy, hastaLibre, pedida.VigenteDesde);
+                    lineas.Add(CobroLinea.DePlanLibre(plan, horario, dLibre, hLibre, monto, pedida.Nota));
                     continue;
                 }
-                var (desde, hasta) = alumno!.AplicarMembresia(plan, horario, fecha.Hoy);
-                lineas.Add(CobroLinea.DePlan(plan, horario, desde, hasta));
+                var (desde, hasta) = alumno!.AplicarMembresia(plan, horario, fecha.Hoy, desdeManual: pedida.VigenteDesde);
+                lineas.Add(CobroLinea.DePlan(plan, horario, desde, hasta, pedida.Nota));
             }
             else
             {

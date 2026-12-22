@@ -198,7 +198,18 @@ public class CobroLinea
 
     public static CobroLinea DePlan(Plan plan, DateOnly desde, DateOnly hasta) => DePlan(plan, null, desde, hasta);
 
-    public static CobroLinea DePlan(Plan plan, Horario? horario, DateOnly desde, DateOnly hasta)
+    // Nota corta que acompaña al plan en el ticket y la ficha ("pagó medio mes", "2 semanas").
+    public const int MaximoNota = 60;
+
+    private static string DescripcionConNota(Plan plan, string? nota)
+    {
+        var n = Texto.Opcional(nota, "La nota", MaximoNota);
+        if (n is null) return plan.Nombre;
+        var texto = $"{plan.Nombre} · {n}";
+        return texto.Length <= 120 ? texto : texto[..120];
+    }
+
+    public static CobroLinea DePlan(Plan plan, Horario? horario, DateOnly desde, DateOnly hasta, string? nota = null)
     {
         if (!plan.Activo) throw new ExcepcionDeNegocio($"El plan {plan.Nombre} está desactivado.");
         return new CobroLinea
@@ -208,7 +219,7 @@ public class CobroLinea
             DisciplinaId = plan.DisciplinaId,
             HorarioId = horario?.Id,
             HorarioTexto = horario?.Texto,
-            Descripcion = plan.Nombre,
+            Descripcion = DescripcionConNota(plan, nota),
             Cantidad = 1,
             PrecioUnitario = plan.Precio,
             Subtotal = plan.Precio,
@@ -236,7 +247,7 @@ public class CobroLinea
     }
 
     // Plan con el monto que realmente pagó la persona (p. ej. 3 meses por 1100): el periodo lo fija el que cobra.
-    public static CobroLinea DePlanLibre(Plan plan, Horario? horario, DateOnly desde, DateOnly hasta, decimal monto)
+    public static CobroLinea DePlanLibre(Plan plan, Horario? horario, DateOnly desde, DateOnly hasta, decimal monto, string? nota = null)
     {
         if (!plan.Activo) throw new ExcepcionDeNegocio($"El plan {plan.Nombre} está desactivado.");
         if (monto <= 0 || monto > 100_000) throw new ExcepcionDeNegocio("El monto cobrado debe ser mayor a cero.");
@@ -248,7 +259,7 @@ public class CobroLinea
             DisciplinaId = plan.DisciplinaId,
             HorarioId = horario?.Id,
             HorarioTexto = horario?.Texto,
-            Descripcion = plan.Nombre,
+            Descripcion = DescripcionConNota(plan, nota),
             Cantidad = 1,
             PrecioUnitario = precio,
             Subtotal = precio,

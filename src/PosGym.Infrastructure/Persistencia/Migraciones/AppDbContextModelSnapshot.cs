@@ -724,6 +724,10 @@ namespace PosGym.Infrastructure.Persistencia.Migraciones
                         .HasColumnType("uuid")
                         .HasColumnName("alumno_id");
 
+                    b.Property<DateOnly?>("DejadaEl")
+                        .HasColumnType("date")
+                        .HasColumnName("dejada_el");
+
                     b.Property<Guid?>("DisciplinaId")
                         .HasColumnType("uuid")
                         .HasColumnName("disciplina_id");

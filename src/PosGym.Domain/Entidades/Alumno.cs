@@ -76,6 +76,21 @@ public class Alumno : IPerteneceAGimnasio
 
     public Membresia? MembresiaDe(Guid? disciplinaId) => _membresias.FirstOrDefault(m => m.DisciplinaId == disciplinaId);
 
+    // Las disciplinas que sigue: sin las que dejó (por ejemplo, pasó de Embarazo a Postparto y luego a TRX).
+    public IEnumerable<Membresia> MembresiasActivas() => _membresias.Where(m => m.DejadaEl is null);
+
+    // "Dejó esta disciplina": su vigencia vencida deja de contar para el estado, los vencidos y los avisos. No se borra
+    // nada: si vuelve a pagar esa disciplina, reaparece sola.
+    public void DejarDisciplina(Guid? disciplinaId, DateOnly hoy)
+    {
+        var membresia = MembresiaDe(disciplinaId) ?? throw ExcepcionDeNegocio.NoEncontrado("esa disciplina en el alumno");
+        if (membresia.DejadaEl is not null) return;
+        if (membresia.VigenteHasta >= hoy)
+            throw new ExcepcionDeNegocio($"{membresia.PlanNombre} sigue vigente hasta el {membresia.VigenteHasta:dd/MM/yyyy}. Solo se puede quitar una disciplina vencida.");
+        membresia.Dejar(hoy);
+        ActualizarResumen();
+    }
+
     // Desde cuándo corre una membresía nueva de esa disciplina: si todavía está vigente, empieza al día siguiente
     // de su vencimiento (no pierde días por pagar antes); si no, empieza hoy.
     public DateOnly InicioDeNuevaMembresia(DateOnly hoy, Guid? disciplinaId = null)
@@ -183,14 +198,16 @@ public class Alumno : IPerteneceAGimnasio
                 membresia = new Membresia(this, ultimo.DisciplinaId);
                 _membresias.Add(membresia);
             }
-            membresia.Asignar(ultimo.PlanId, ultimo.PlanNombre, ultimo.HorarioId, ultimo.HorarioTexto, inicio, ultimo.Hasta);
+            // Si la había dejado y no hay un periodo posterior a eso, sigue dejada.
+            var sigueDejada = membresia.DejadaEl is { } dejada && ultimo.Hasta < dejada;
+            membresia.Asignar(ultimo.PlanId, ultimo.PlanNombre, ultimo.HorarioId, ultimo.HorarioTexto, inicio, ultimo.Hasta, sigueDejada);
         }
         ActualizarResumen();
     }
 
     private void ActualizarResumen()
     {
-        var ultima = _membresias.MaxBy(m => m.VigenteHasta);
+        var ultima = MembresiasActivas().MaxBy(m => m.VigenteHasta);
         PlanActualId = ultima?.PlanId;
         PlanActualNombre = ultima?.PlanNombre;
         VigenteDesde = ultima?.VigenteDesde;
@@ -199,7 +216,7 @@ public class Alumno : IPerteneceAGimnasio
 
     // La que se muestra primero: entre las vigentes, la que vence antes (la próxima a pagar); si todas vencieron, la última.
     public Membresia? MembresiaPrincipal(DateOnly hoy)
-        => _membresias.Where(m => m.VigenteHasta >= hoy).MinBy(m => m.VigenteHasta) ?? _membresias.MaxBy(m => m.VigenteHasta);
+        => MembresiasActivas().Where(m => m.VigenteHasta >= hoy).MinBy(m => m.VigenteHasta) ?? MembresiasActivas().MaxBy(m => m.VigenteHasta);
 
     public EstadoMembresia EstadoAl(DateOnly hoy) => Estado(MembresiaPrincipal(hoy)?.VigenteHasta ?? VigenteHasta, hoy);
 
@@ -224,6 +241,8 @@ public class Membresia : IPerteneceAGimnasio
     public string? HorarioTexto { get; private set; }
     public DateOnly VigenteDesde { get; private set; }
     public DateOnly VigenteHasta { get; private set; }
+    // El día en que se marcó que dejó esta disciplina (null = la sigue).
+    public DateOnly? DejadaEl { get; private set; }
 
     private Membresia() { }
 
@@ -234,8 +253,12 @@ public class Membresia : IPerteneceAGimnasio
         DisciplinaId = disciplinaId;
     }
 
-    internal void Asignar(Guid? planId, string planNombre, Guid? horarioId, string? horarioTexto, DateOnly desde, DateOnly hasta)
+    internal void Dejar(DateOnly hoy) => DejadaEl = hoy;
+
+    // Un periodo nuevo de esta disciplina la vuelve a activar (salvo al recalcular algo que ya estaba dejado).
+    internal void Asignar(Guid? planId, string planNombre, Guid? horarioId, string? horarioTexto, DateOnly desde, DateOnly hasta, bool sigueDejada = false)
     {
+        if (!sigueDejada) DejadaEl = null;
         PlanId = planId;
         PlanNombre = planNombre;
         HorarioId = horarioId;

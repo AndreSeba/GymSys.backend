@@ -70,6 +70,10 @@ public sealed class AlumnosController(IAlumnosService alumnos) : ControllerBase
     [HttpPut("{id:guid}/estado"), Permiso(P.AlumnosEditar)]
     public Task<AlumnoDto> CambiarEstado(Guid id, CambiarEstadoDto dto, CancellationToken ct) => alumnos.CambiarEstadoAsync(id, dto.Activo, ct);
 
+    // "Dejó esta disciplina": oculta una vigencia vencida que ya no sigue (no borra el historial).
+    [HttpPut("{id:guid}/dejar-disciplina"), Permiso(P.AlumnosEditar)]
+    public Task<AlumnoDto> DejarDisciplina(Guid id, DejarDisciplinaDto dto, CancellationToken ct) => alumnos.DejarDisciplinaAsync(id, dto.DisciplinaId, ct);
+
     [HttpDelete("{id:guid}"), Permiso(P.AlumnosEliminar)]
     public async Task<IActionResult> Eliminar(Guid id, CancellationToken ct)
     {

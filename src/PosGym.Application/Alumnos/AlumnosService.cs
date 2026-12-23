@@ -29,6 +29,7 @@ public sealed record MembresiaDto(
     Guid? DisciplinaId, string Disciplina, Guid? PlanId, string Plan, Guid? HorarioId, string? Horario,
     DateOnly VigenteDesde, DateOnly VigenteHasta, EstadoMembresia Estado, int DiasRestantes);
 
+public sealed record DejarDisciplinaDto(Guid? DisciplinaId);
 public sealed record GuardarAlumnoDto(string Nombre, string? Ci, string? Telefono, string? Email, string? RazonSocial, string? Nit, string? Notas);
 
 public sealed record ResumenAlumnoDto(decimal TotalPagado, decimal TotalMembresias, decimal TotalProductos, int Pagos, DateTimeOffset AlumnoDesde, DateTimeOffset? UltimoPago, decimal Debe = 0);
@@ -44,6 +45,7 @@ public interface IAlumnosService
     Task<AlumnoDto> CrearAsync(GuardarAlumnoDto dto, CancellationToken ct);
     Task<AlumnoDto> ActualizarAsync(Guid id, GuardarAlumnoDto dto, CancellationToken ct);
     Task<AlumnoDto> CambiarEstadoAsync(Guid id, bool activo, CancellationToken ct);
+    Task<AlumnoDto> DejarDisciplinaAsync(Guid id, Guid? disciplinaId, CancellationToken ct);
 }
 
 public sealed class AlumnosService(IAppDbContext db, IFechaLocal fecha, ISesionActual sesion) : IAlumnosService
@@ -144,6 +146,14 @@ public sealed class AlumnosService(IAppDbContext db, IFechaLocal fecha, ISesionA
         return Mapear(alumno, fecha.Hoy, await Catalogo.PlanesService.NombresDisciplinasAsync(db, ct));
     }
 
+    public async Task<AlumnoDto> DejarDisciplinaAsync(Guid id, Guid? disciplinaId, CancellationToken ct)
+    {
+        var alumno = await BuscarAsync(id, ct);
+        alumno.DejarDisciplina(disciplinaId, fecha.Hoy);
+        await db.SaveChangesAsync(ct);
+        return Mapear(alumno, fecha.Hoy, await Catalogo.PlanesService.NombresDisciplinasAsync(db, ct));
+    }
+
     private async Task<Alumno> BuscarAsync(Guid id, CancellationToken ct)
         => await db.Alumnos.Include(a => a.Membresias).FirstOrDefaultAsync(a => a.Id == id, ct) ?? throw ExcepcionDeNegocio.NoEncontrado("el alumno");
 
@@ -166,7 +176,7 @@ public sealed class AlumnosService(IAppDbContext db, IFechaLocal fecha, ISesionA
             principal?.PlanNombre ?? a.PlanActualNombre, principal?.VigenteDesde ?? a.VigenteDesde, hasta, a.EstadoAl(hoy),
             hasta is { } h ? h.DayNumber - hoy.DayNumber : null,
             a.EsNuevo,
-            a.Membresias.OrderBy(m => m.VigenteHasta < hoy).ThenBy(m => m.VigenteHasta)
+            a.MembresiasActivas().OrderBy(m => m.VigenteHasta < hoy).ThenBy(m => m.VigenteHasta)
                 .Select(m => new MembresiaDto(
                     m.DisciplinaId, m.DisciplinaId is { } d ? disciplinas.GetValueOrDefault(d, "Disciplina") : SinDisciplina,
                     m.PlanId, m.PlanNombre, m.HorarioId, m.HorarioTexto, m.VigenteDesde, m.VigenteHasta, m.EstadoAl(hoy),

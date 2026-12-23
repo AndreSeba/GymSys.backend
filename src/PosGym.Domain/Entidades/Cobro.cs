@@ -59,6 +59,8 @@ public class Cobro : IPerteneceASucursal
     public decimal Saldo { get; private set; }
     public DateTimeOffset? PagadoEn { get; private set; }
     public Guid? PagadoConCobroId { get; private set; }
+    // Cuándo dijo que va a pagar: ese día el sistema avisa que hay que cobrarle.
+    public DateOnly? PagaraEl { get; private set; }
     public bool DeudaPendiente => EsDeuda && !Anulado && Saldo > 0;
 
     public bool Anulado { get; private set; }
@@ -84,7 +86,9 @@ public class Cobro : IPerteneceASucursal
         IReadOnlyCollection<(MedioDePago Medio, decimal Monto)> pagos,
         DatosFactura? factura,
         DateTimeOffset ahora,
-        bool dejarDeuda = false)
+        bool dejarDeuda = false,
+        DateOnly? pagaraEl = null,
+        DateOnly? hoy = null)
     {
         if (!turno.EstaAbierto) throw ExcepcionDeNegocio.Conflicto("La caja está cerrada. Ábrela para poder cobrar.");
         if (lineas.Count == 0) throw new ExcepcionDeNegocio("Agrega al menos un plan o producto.");
@@ -106,7 +110,11 @@ public class Cobro : IPerteneceASucursal
         for (var i = 0; i < cobro._lineas.Count; i++) cobro._lineas[i].Orden = i;
         cobro.Subtotal = Dinero.Redondear(lineas.Sum(l => l.Subtotal));
         cobro.AplicarDescuento(descuento);
-        if (dejarDeuda) cobro.DejarComoDeuda(alumno, pagos, factura);
+        if (dejarDeuda)
+        {
+            cobro.DejarComoDeuda(alumno, pagos, factura);
+            if (pagaraEl is { } dia) cobro.FijarFechaDePago(dia, hoy ?? DateOnly.FromDateTime(ahora.Date));
+        }
         else cobro.RegistrarPagos(pagos);
         cobro.AplicarDatosFactura(factura, alumno);
         return cobro;
@@ -147,6 +155,16 @@ public class Cobro : IPerteneceASucursal
         if (Total <= 0) throw new ExcepcionDeNegocio("No hay nada que deber: el total es cero.");
         EsDeuda = true;
         Saldo = Total;
+    }
+
+    public const int MaximoDiasParaPagar = 92;
+
+    public void FijarFechaDePago(DateOnly dia, DateOnly hoy)
+    {
+        if (!DeudaPendiente) throw ExcepcionDeNegocio.Conflicto($"El cobro N° {Numero} no tiene deuda pendiente.");
+        if (dia < hoy) throw new ExcepcionDeNegocio("La fecha en que va a pagar no puede ser anterior a hoy.");
+        if (dia.DayNumber > hoy.DayNumber + MaximoDiasParaPagar) throw new ExcepcionDeNegocio($"La fecha de pago debe ser dentro de los próximos {MaximoDiasParaPagar} días.");
+        PagaraEl = dia;
     }
 
     // Otro cobro pagó la deuda completa.
@@ -195,11 +213,10 @@ public class Cobro : IPerteneceASucursal
 
     // Solo se anula dentro del mismo turno y con la caja abierta: un cierre ya impreso nunca cambia.
     // (Después del cierre, una devolución sería otro movimiento: pendiente.)
-    // Una deuda sin pagar no movió plata: se puede anular con cualquier caja abierta. Una deuda ya pagada, no
-    // (primero se anula el cobro que la pagó).
+    // Una deuda sin pagar no movió plata: se puede anular (borrar) en cualquier momento, aun con la caja cerrada.
+    // Una deuda ya pagada, no (primero se anula el cobro que la pagó).
     public bool SePuedeAnular(TurnoCaja? turnoAbierto)
-        => !Anulado && turnoAbierto is { EstaAbierto: true } t
-           && (EsDeuda ? Saldo > 0 : t.Id == TurnoCajaId);
+        => !Anulado && (EsDeuda ? Saldo > 0 : turnoAbierto is { EstaAbierto: true } t && t.Id == TurnoCajaId);
 
     public void Anular(TurnoCaja? turnoAbierto, string motivo, string usuarioNombre, DateTimeOffset ahora)
     {
@@ -207,9 +224,7 @@ public class Cobro : IPerteneceASucursal
         if (EsDeuda && Saldo <= 0)
             throw ExcepcionDeNegocio.Conflicto("Esta deuda ya se pagó. Para anularla, primero anula el cobro con que se pagó.");
         if (!SePuedeAnular(turnoAbierto))
-            throw ExcepcionDeNegocio.Conflicto(EsDeuda
-                ? "Abre la caja para anular la deuda."
-                : "Solo se puede anular un cobro del turno de caja abierto. Este turno ya se cerró.");
+            throw ExcepcionDeNegocio.Conflicto("Solo se puede anular un cobro del turno de caja abierto. Este turno ya se cerró.");
         MotivoAnulacion = Texto.Requerido(motivo, "El motivo de la anulación", 200);
         Anulado = true;
         AnuladoEn = ahora;

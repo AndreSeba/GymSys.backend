@@ -30,7 +30,9 @@ public sealed record NuevoCobroDto(
     // Una oferta vigente de la sucursal: el descuento lo calcula el servidor sobre los planes a los que aplica.
     Guid? OfertaId = null,
     // Deja los planes activos sin cobrar: queda la deuda y no entra plata a la caja.
-    bool DejarDeuda = false);
+    bool DejarDeuda = false,
+    // Cuándo dijo que va a pagar (obligatorio al dejar deuda): ese día avisa la campanita.
+    DateOnly? PagaraEl = null);
 
 public sealed record TicketLineaDto(string Descripcion, int Cantidad, decimal PrecioUnitario, decimal Subtotal, DateOnly? VigenciaDesde, DateOnly? VigenciaHasta, string? Horario);
 
@@ -57,7 +59,8 @@ public sealed record TicketDto(
     bool SePuedeAnular,
     string? AlumnoTelefono = null,
     bool EsDeuda = false,
-    decimal Saldo = 0);
+    decimal Saldo = 0,
+    DateOnly? PagaraEl = null);
 
 // Direccion y Telefono son los de la sucursal donde se cobró (si no los tiene, los del gimnasio).
 public sealed record TicketGimnasioDto(string Nombre, string? Nit, string? Direccion, string? Telefono, string? EncabezadoTicket, string? PieTicket, int AnchoMm, bool MostrarVigencia, string? Sucursal = null);
@@ -94,7 +97,9 @@ public sealed record CobroDetalleDto(
     decimal Saldo = 0);
 
 // Una deuda pendiente: el cobro que la dejó, a quién y cuánto.
-public sealed record DeudaDto(Guid CobroId, int Numero, DateTimeOffset Fecha, Guid AlumnoId, string Alumno, string? Telefono, string Detalle, decimal Monto, int Dias, string Cajero, string? Sucursal);
+public sealed record DeudaDto(Guid CobroId, int Numero, DateTimeOffset Fecha, Guid AlumnoId, string Alumno, string? Telefono, string Detalle, decimal Monto, int Dias, string Cajero, string? Sucursal, DateOnly? PagaraEl = null);
+
+public sealed record FechaDePagoDto(DateOnly Fecha);
 
 public sealed record AnularCobroDto(string Motivo);
 
@@ -112,6 +117,8 @@ public interface ICobrosService
     Task<TicketDto> AnularAsync(Guid id, AnularCobroDto dto, CancellationToken ct);
     Task<HistorialVentasDto> HistorialAsync(FiltroVentasDto filtro, CancellationToken ct);
     Task<IReadOnlyList<DeudaDto>> DeudasAsync(Guid? alumnoId, CancellationToken ct);
+    Task FijarFechaDePagoAsync(Guid id, FechaDePagoDto dto, CancellationToken ct);
+    Task<TicketDto> BorrarDeudaAsync(Guid id, AnularCobroDto dto, CancellationToken ct);
 }
 
 public sealed class CobrosService(IAppDbContext db, INumeradorCobros numerador, ISesionActual sesion, IFechaLocal fecha) : ICobrosService
@@ -121,7 +128,11 @@ public sealed class CobrosService(IAppDbContext db, INumeradorCobros numerador, 
         var sucursalId = sesion.ExigirSucursal();
         var usuarioId = sesion.ExigirUsuario();
         if (dto.Descuento is { Valor: > 0 }) sesion.ExigirPermiso(Permisos.CobrosDescuento, "aplicar descuentos");
-        if (dto.DejarDeuda) sesion.ExigirPermiso(Permisos.CobrosDeuda, "dejar una deuda");
+        if (dto.DejarDeuda)
+        {
+            sesion.ExigirPermiso(Permisos.CobrosDeuda, "dejar una deuda");
+            if (dto.PagaraEl is null) throw new ExcepcionDeNegocio("Indica cuándo va a pagar la deuda.");
+        }
         if (dto.OfertaId is not null && dto.Descuento is { Valor: > 0 })
             throw new ExcepcionDeNegocio("Aplica una oferta o un descuento manual, no los dos.");
         var hayLibre = (dto.Lineas ?? []).Any(l => l.MontoLibre is not null || l.VigenteHasta is not null);
@@ -157,7 +168,9 @@ public sealed class CobrosService(IAppDbContext db, INumeradorCobros numerador, 
                 (dto.Pagos ?? []).Select(p => (p.Medio, p.Monto)).ToList(),
                 dto.Factura is { } f ? new DatosFactura(f.RazonSocial, f.Nit) : null,
                 fecha.Ahora,
-                dto.DejarDeuda);
+                dto.DejarDeuda,
+                dto.PagaraEl,
+                fecha.Hoy);
             foreach (var deuda in deudas) deuda.MarcarDeudaPagada(cobro.Id, fecha.Ahora);
 
             db.Cobros.Add(cobro);
@@ -294,7 +307,7 @@ public sealed class CobrosService(IAppDbContext db, INumeradorCobros numerador, 
             cobro.RequiereFactura, cobro.FacturaRazonSocial, cobro.FacturaNit, cobro.NumeroFactura,
             new TicketGimnasioDto(gimnasio.Nombre, gimnasio.Nit, sucursal.Direccion ?? gimnasio.Direccion, sucursal.Telefono ?? gimnasio.Telefono, gimnasio.EncabezadoTicket, gimnasio.PieTicket, gimnasio.AnchoTicketMm, gimnasio.MostrarVigenciaEnTicket, variasSucursales ? sucursal.Nombre : null),
             cobro.Anulado, cobro.MotivoAnulacion, cobro.AnuladoPorNombre, cobro.SePuedeAnular(turnoAbierto),
-            alumnoTelefono, cobro.EsDeuda, cobro.Saldo);
+            alumnoTelefono, cobro.EsDeuda, cobro.Saldo, cobro.PagaraEl);
     }
 
     public async Task<IReadOnlyList<CobroResumenDto>> DelDiaAsync(DateOnly? dia, CancellationToken ct)
@@ -446,7 +459,24 @@ public sealed class CobrosService(IAppDbContext db, INumeradorCobros numerador, 
         return deudas.Select(c => new DeudaDto(
             c.Id, c.Numero, c.Fecha, c.AlumnoId!.Value, c.AlumnoNombre ?? "", telefonos.GetValueOrDefault(c.AlumnoId!.Value),
             Detalle(c), c.Saldo, Math.Max(0, (int)(ahora - c.Fecha).TotalDays), c.UsuarioNombre,
-            sucursales.Count > 1 ? sucursales.GetValueOrDefault(c.SucursalId) : null)).ToList();
+            sucursales.Count > 1 ? sucursales.GetValueOrDefault(c.SucursalId) : null, c.PagaraEl)).ToList();
+    }
+
+    // La alumna avisó otro día de pago.
+    public async Task FijarFechaDePagoAsync(Guid id, FechaDePagoDto dto, CancellationToken ct)
+    {
+        var cobro = await db.Cobros.IgnoreQueryFilters(FiltrosDeDatos.TodasLasSucursales).FirstOrDefaultAsync(c => c.Id == id, ct)
+            ?? throw ExcepcionDeNegocio.NoEncontrado("la deuda");
+        cobro.FijarFechaDePago(dto.Fecha, fecha.Hoy);
+        await db.SaveChangesAsync(ct);
+    }
+
+    // Avisó que pagaba y no volvió: se borra la deuda (queda anulada, con su motivo) y el periodo se quita de la vigencia.
+    public async Task<TicketDto> BorrarDeudaAsync(Guid id, AnularCobroDto dto, CancellationToken ct)
+    {
+        var esDeuda = await db.Cobros.IgnoreQueryFilters(FiltrosDeDatos.TodasLasSucursales).AnyAsync(c => c.Id == id && c.EsDeuda, ct);
+        if (!esDeuda) throw new ExcepcionDeNegocio("Ese cobro no es una deuda.");
+        return await AnularAsync(id, dto, ct);
     }
 
     // En el modo "todas" no hay una caja propia: nada se puede anular desde ahí.

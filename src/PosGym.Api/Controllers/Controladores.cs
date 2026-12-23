@@ -39,6 +39,15 @@ public sealed class InicioController(IInicioService inicio) : ControllerBase
     public Task<InicioDto> Obtener(CancellationToken ct) => inicio.ObtenerAsync(ct);
 }
 
+// La campanita: planes que se acabaron y deudas que hay que cobrar hoy.
+[ApiController]
+[Route("api/notificaciones")]
+public sealed class NotificacionesController(INotificacionesService notificaciones) : ControllerBase
+{
+    [HttpGet, Permiso(P.CobrosCrear, P.AlumnosVer, P.VentasVer)]
+    public Task<IReadOnlyList<NotificacionDto>> Obtener(CancellationToken ct) => notificaciones.ObtenerAsync(ct);
+}
+
 [ApiController]
 [Route("api/alumnos")]
 public sealed class AlumnosController(IAlumnosService alumnos) : ControllerBase
@@ -222,6 +231,17 @@ public sealed class CobrosController(ICobrosService cobros) : ControllerBase
     // Deudas pendientes (de un alumno o de todos): las ve quien cobra o revisa pagos.
     [HttpGet("deudas"), Permiso(P.CobrosCrear, P.VentasVer, P.AlumnosVer)]
     public Task<IReadOnlyList<DeudaDto>> Deudas([FromQuery] Guid? alumnoId, CancellationToken ct) => cobros.DeudasAsync(alumnoId, ct);
+
+    [HttpPut("{id:guid}/pagara-el"), Permiso(P.CobrosDeuda, P.CobrosCrear)]
+    public async Task<IActionResult> FijarFechaDePago(Guid id, FechaDePagoDto dto, CancellationToken ct)
+    {
+        await cobros.FijarFechaDePagoAsync(id, dto, ct);
+        return NoContent();
+    }
+
+    // Borrar una deuda sin pagar (avisó y no volvió): la puede borrar quien deja deudas o quien anula cobros.
+    [HttpPut("{id:guid}/borrar-deuda"), Permiso(P.CobrosDeuda, P.CobrosAnular)]
+    public Task<TicketDto> BorrarDeuda(Guid id, AnularCobroDto dto, CancellationToken ct) => cobros.BorrarDeudaAsync(id, dto, ct);
 
     [HttpGet("historial"), Permiso(P.VentasVer)]
     public Task<HistorialVentasDto> Historial([FromQuery] DateOnly? desde, [FromQuery] DateOnly? hasta, [FromQuery] MedioDePago? medio,

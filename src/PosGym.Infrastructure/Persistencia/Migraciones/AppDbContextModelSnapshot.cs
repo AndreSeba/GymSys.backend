@@ -260,6 +260,10 @@ namespace PosGym.Infrastructure.Persistencia.Migraciones
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("pagado_en");
 
+                    b.Property<DateOnly?>("PagaraEl")
+                        .HasColumnType("date")
+                        .HasColumnName("pagara_el");
+
                     b.Property<bool>("RequiereFactura")
                         .HasColumnType("boolean")
                         .HasColumnName("requiere_factura");

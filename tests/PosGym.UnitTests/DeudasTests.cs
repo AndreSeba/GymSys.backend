@@ -97,4 +97,23 @@ public class DeudasTests
         deuda.Anular(otroTurno, "no volvió", "Laura", Ahora);
         Assert.False(deuda.DeudaPendiente);
     }
+
+    [Fact]
+    public void Una_deuda_sin_pagar_se_borra_aun_con_la_caja_cerrada()
+    {
+        var deuda = DejarDeuda(TurnoCaja.Abrir(Guid.NewGuid(), "Caja", 0, Ahora), Ana());
+        Assert.True(deuda.SePuedeAnular(null));
+        deuda.Anular(null, "avisó y no vino", "Caja", Ahora);
+        Assert.True(deuda.Anulado);
+    }
+
+    [Fact]
+    public void La_fecha_de_pago_va_entre_hoy_y_tres_meses()
+    {
+        var deuda = DejarDeuda(TurnoCaja.Abrir(Guid.NewGuid(), "Caja", 0, Ahora), Ana());
+        deuda.FijarFechaDePago(Hoy.AddDays(5), Hoy);
+        Assert.Equal(Hoy.AddDays(5), deuda.PagaraEl);
+        Assert.Throws<ExcepcionDeNegocio>(() => deuda.FijarFechaDePago(Hoy.AddDays(-1), Hoy));
+        Assert.Throws<ExcepcionDeNegocio>(() => deuda.FijarFechaDePago(Hoy.AddDays(Cobro.MaximoDiasParaPagar + 1), Hoy));
+    }
 }

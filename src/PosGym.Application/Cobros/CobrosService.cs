@@ -11,7 +11,9 @@ public sealed record LineaNuevaDto(Guid? PlanId, Guid? ProductoId, int Cantidad 
     decimal? MontoLibre = null, DateOnly? VigenteHasta = null,
     // VigenteDesde: cuándo empieza el periodo, en vez del cálculo automático (siguió viniendo después de vencer).
     // Nota: detalle corto que queda en el ticket ("pagó medio mes").
-    DateOnly? VigenteDesde = null, string? Nota = null);
+    DateOnly? VigenteDesde = null, string? Nota = null,
+    // DeudaId: el cobro que quedó debiendo y se paga completo en esta línea (en vez de un plan o un producto).
+    Guid? DeudaId = null);
 
 public sealed record PagoDto(MedioDePago Medio, decimal Monto);
 
@@ -26,7 +28,9 @@ public sealed record NuevoCobroDto(
     IReadOnlyList<PagoDto> Pagos,
     FacturaDto? Factura,
     // Una oferta vigente de la sucursal: el descuento lo calcula el servidor sobre los planes a los que aplica.
-    Guid? OfertaId = null);
+    Guid? OfertaId = null,
+    // Deja los planes activos sin cobrar: queda la deuda y no entra plata a la caja.
+    bool DejarDeuda = false);
 
 public sealed record TicketLineaDto(string Descripcion, int Cantidad, decimal PrecioUnitario, decimal Subtotal, DateOnly? VigenciaDesde, DateOnly? VigenciaHasta, string? Horario);
 
@@ -51,7 +55,9 @@ public sealed record TicketDto(
     string? MotivoAnulacion,
     string? AnuladoPor,
     bool SePuedeAnular,
-    string? AlumnoTelefono = null);
+    string? AlumnoTelefono = null,
+    bool EsDeuda = false,
+    decimal Saldo = 0);
 
 // Direccion y Telefono son los de la sucursal donde se cobró (si no los tiene, los del gimnasio).
 public sealed record TicketGimnasioDto(string Nombre, string? Nit, string? Direccion, string? Telefono, string? EncabezadoTicket, string? PieTicket, int AnchoMm, bool MostrarVigencia, string? Sucursal = null);
@@ -59,11 +65,12 @@ public sealed record TicketGimnasioDto(string Nombre, string? Nit, string? Direc
 // Historial de ventas (módulo Ventas): filtros y totales del periodo.
 public sealed record FiltroVentasDto(DateOnly? Desde, DateOnly? Hasta, MedioDePago? Medio, string? Estado, string? Texto);
 
-public sealed record TotalesVentasDto(decimal Efectivo, decimal Qr, decimal Tarjeta, decimal Total, int Cobros, int Anulados, decimal Descuentos);
+// Total: lo que entró (efectivo + QR + tarjeta). PorCobrar: lo que quedó debiendo en el periodo y todavía no se pagó.
+public sealed record TotalesVentasDto(decimal Efectivo, decimal Qr, decimal Tarjeta, decimal Total, int Cobros, int Anulados, decimal Descuentos, decimal PorCobrar = 0, int Deudas = 0);
 
 public sealed record HistorialVentasDto(DateOnly Desde, DateOnly Hasta, TotalesVentasDto Totales, IReadOnlyList<CobroResumenDto> Cobros);
 
-public sealed record CobroResumenDto(Guid Id, int Numero, DateTimeOffset Fecha, string? Alumno, string Detalle, decimal Total, string Medios, string Cajero, bool RequiereFactura, string? NumeroFactura, bool Anulado, bool SePuedeAnular, string? Sucursal = null);
+public sealed record CobroResumenDto(Guid Id, int Numero, DateTimeOffset Fecha, string? Alumno, string Detalle, decimal Total, string Medios, string Cajero, bool RequiereFactura, string? NumeroFactura, bool Anulado, bool SePuedeAnular, string? Sucursal = null, bool EsDeuda = false, decimal Saldo = 0);
 
 // Un cobro completo, para la ficha del alumno (tablas de membresías, productos y pagos).
 public sealed record CobroDetalleDto(
@@ -82,7 +89,12 @@ public sealed record CobroDetalleDto(
     bool Anulado,
     string? MotivoAnulacion,
     bool SePuedeAnular,
-    string? Sucursal = null);
+    string? Sucursal = null,
+    bool EsDeuda = false,
+    decimal Saldo = 0);
+
+// Una deuda pendiente: el cobro que la dejó, a quién y cuánto.
+public sealed record DeudaDto(Guid CobroId, int Numero, DateTimeOffset Fecha, Guid AlumnoId, string Alumno, string? Telefono, string Detalle, decimal Monto, int Dias, string Cajero, string? Sucursal);
 
 public sealed record AnularCobroDto(string Motivo);
 
@@ -99,6 +111,7 @@ public interface ICobrosService
     Task RegistrarFacturaAsync(Guid id, RegistrarFacturaDto dto, CancellationToken ct);
     Task<TicketDto> AnularAsync(Guid id, AnularCobroDto dto, CancellationToken ct);
     Task<HistorialVentasDto> HistorialAsync(FiltroVentasDto filtro, CancellationToken ct);
+    Task<IReadOnlyList<DeudaDto>> DeudasAsync(Guid? alumnoId, CancellationToken ct);
 }
 
 public sealed class CobrosService(IAppDbContext db, INumeradorCobros numerador, ISesionActual sesion, IFechaLocal fecha) : ICobrosService
@@ -108,6 +121,7 @@ public sealed class CobrosService(IAppDbContext db, INumeradorCobros numerador, 
         var sucursalId = sesion.ExigirSucursal();
         var usuarioId = sesion.ExigirUsuario();
         if (dto.Descuento is { Valor: > 0 }) sesion.ExigirPermiso(Permisos.CobrosDescuento, "aplicar descuentos");
+        if (dto.DejarDeuda) sesion.ExigirPermiso(Permisos.CobrosDeuda, "dejar una deuda");
         if (dto.OfertaId is not null && dto.Descuento is { Valor: > 0 })
             throw new ExcepcionDeNegocio("Aplica una oferta o un descuento manual, no los dos.");
         var hayLibre = (dto.Lineas ?? []).Any(l => l.MontoLibre is not null || l.VigenteHasta is not null);
@@ -130,7 +144,8 @@ public sealed class CobrosService(IAppDbContext db, INumeradorCobros numerador, 
                 ? await db.Alumnos.Include(a => a.Membresias).FirstOrDefaultAsync(a => a.Id == alumnoId, t) ?? throw ExcepcionDeNegocio.NoEncontrado("el alumno")
                 : null;
 
-            var lineas = await ArmarLineasAsync(dto.Lineas ?? [], alumno, t);
+            var (lineas, deudas) = await ArmarLineasAsync(dto.Lineas ?? [], alumno, t);
+            if (dto.DejarDeuda && deudas.Count > 0) throw new ExcepcionDeNegocio("Una deuda no se paga dejando otra deuda.");
             var numero = await numerador.SiguienteAsync(sucursalId, t);
             var descuento = dto.OfertaId is { } ofertaId
                 ? await DescuentoDeOfertaAsync(ofertaId, lineas, t)
@@ -141,7 +156,9 @@ public sealed class CobrosService(IAppDbContext db, INumeradorCobros numerador, 
                 descuento,
                 (dto.Pagos ?? []).Select(p => (p.Medio, p.Monto)).ToList(),
                 dto.Factura is { } f ? new DatosFactura(f.RazonSocial, f.Nit) : null,
-                fecha.Ahora);
+                fecha.Ahora,
+                dto.DejarDeuda);
+            foreach (var deuda in deudas) deuda.MarcarDeudaPagada(cobro.Id, fecha.Ahora);
 
             db.Cobros.Add(cobro);
             await db.SaveChangesAsync(t);
@@ -164,9 +181,18 @@ public sealed class CobrosService(IAppDbContext db, INumeradorCobros numerador, 
 
     // Arma las líneas en el orden recibido. Las de plan renuevan la membresía del alumno en esa disciplina
     // (si paga dos planes seguidos de la misma disciplina, el segundo empieza cuando termina el primero).
-    private async Task<List<CobroLinea>> ArmarLineasAsync(IReadOnlyList<LineaNuevaDto> pedidas, Alumno? alumno, CancellationToken ct)
+    // Las de deuda pagan completo un cobro que quedó debiendo (devuelve esas deudas para marcarlas pagadas).
+    private async Task<(List<CobroLinea> Lineas, List<Cobro> Deudas)> ArmarLineasAsync(IReadOnlyList<LineaNuevaDto> pedidas, Alumno? alumno, CancellationToken ct)
     {
         if (pedidas.Count > 50) throw new ExcepcionDeNegocio("Demasiadas líneas en un solo cobro.");
+
+        var deudaIds = pedidas.Where(l => l.DeudaId is not null).Select(l => l.DeudaId!.Value).ToList();
+        if (deudaIds.Count != deudaIds.Distinct().Count()) throw new ExcepcionDeNegocio("Cada deuda va una sola vez.");
+        // La alumna es de todo el gimnasio: puede pagar en un local lo que quedó debiendo en otro.
+        var deudas = deudaIds.Count == 0
+            ? new Dictionary<Guid, Cobro>()
+            : await db.Cobros.IgnoreQueryFilters(FiltrosDeDatos.TodasLasSucursales).Include(c => c.Lineas)
+                .Where(c => deudaIds.Contains(c.Id)).ToDictionaryAsync(c => c.Id, ct);
 
         var planIds = pedidas.Where(l => l.PlanId is not null).Select(l => l.PlanId!.Value).Distinct().ToList();
         var productoIds = pedidas.Where(l => l.ProductoId is not null).Select(l => l.ProductoId!.Value).Distinct().ToList();
@@ -177,8 +203,16 @@ public sealed class CobrosService(IAppDbContext db, INumeradorCobros numerador, 
         var lineas = new List<CobroLinea>(pedidas.Count);
         foreach (var pedida in pedidas)
         {
-            if ((pedida.PlanId is null) == (pedida.ProductoId is null))
-                throw new ExcepcionDeNegocio("Cada línea es un plan o un producto.");
+            if (new[] { pedida.PlanId, pedida.ProductoId, pedida.DeudaId }.Count(x => x is not null) != 1)
+                throw new ExcepcionDeNegocio("Cada línea es un plan, un producto o una deuda.");
+
+            if (pedida.DeudaId is { } deudaId)
+            {
+                var deuda = deudas.GetValueOrDefault(deudaId) ?? throw ExcepcionDeNegocio.NoEncontrado("la deuda");
+                if (alumno is null || deuda.AlumnoId != alumno.Id) throw new ExcepcionDeNegocio("Esa deuda es de otro alumno.");
+                lineas.Add(CobroLinea.DePagoDeDeuda(deuda));
+                continue;
+            }
 
             if (pedida.PlanId is { } planId)
             {
@@ -236,7 +270,7 @@ public sealed class CobrosService(IAppDbContext db, INumeradorCobros numerador, 
                 producto.DescontarStock(pedida.Cantidad);
             }
         }
-        return lineas;
+        return (lineas, deudas.Values.ToList());
     }
 
     public async Task<TicketDto> TicketAsync(Guid id, CancellationToken ct)
@@ -260,7 +294,7 @@ public sealed class CobrosService(IAppDbContext db, INumeradorCobros numerador, 
             cobro.RequiereFactura, cobro.FacturaRazonSocial, cobro.FacturaNit, cobro.NumeroFactura,
             new TicketGimnasioDto(gimnasio.Nombre, gimnasio.Nit, sucursal.Direccion ?? gimnasio.Direccion, sucursal.Telefono ?? gimnasio.Telefono, gimnasio.EncabezadoTicket, gimnasio.PieTicket, gimnasio.AnchoTicketMm, gimnasio.MostrarVigenciaEnTicket, variasSucursales ? sucursal.Nombre : null),
             cobro.Anulado, cobro.MotivoAnulacion, cobro.AnuladoPorNombre, cobro.SePuedeAnular(turnoAbierto),
-            alumnoTelefono);
+            alumnoTelefono, cobro.EsDeuda, cobro.Saldo);
     }
 
     public async Task<IReadOnlyList<CobroResumenDto>> DelDiaAsync(DateOnly? dia, CancellationToken ct)
@@ -273,10 +307,7 @@ public sealed class CobrosService(IAppDbContext db, INumeradorCobros numerador, 
         var turnoAbierto = await TurnoAbiertoAsync(ct);
         var sucursales = await NombresSucursalesAsync(ct);
 
-        return cobros.Select(c => new CobroResumenDto(
-            c.Id, c.Numero, c.Fecha, c.AlumnoNombre, Detalle(c), c.Total,
-            string.Join(" + ", c.Pagos.OrderBy(p => p.Medio).Select(p => NombreMedio(p.Medio))),
-            c.UsuarioNombre, c.RequiereFactura, c.NumeroFactura, c.Anulado, c.SePuedeAnular(turnoAbierto), sucursales.GetValueOrDefault(c.SucursalId))).ToList();
+        return cobros.Select(c => Resumen(c, turnoAbierto, sucursales)).ToList();
     }
 
     public async Task<IReadOnlyList<PendienteFacturaDto>> PendientesDeFacturaAsync(CancellationToken ct)
@@ -308,6 +339,12 @@ public sealed class CobrosService(IAppDbContext db, INumeradorCobros numerador, 
             var cobro = await db.Cobros.Include(c => c.Lineas).FirstOrDefaultAsync(c => c.Id == id, t)
                 ?? throw ExcepcionDeNegocio.NoEncontrado("el cobro");
             cobro.Anular(turno, dto.Motivo, sesion.Nombre, fecha.Ahora);
+
+            // Si este cobro pagaba deudas, vuelven a quedar pendientes.
+            var deudaIds = cobro.Lineas.Where(l => l.DeudaCobroId is not null).Select(l => l.DeudaCobroId!.Value).ToList();
+            if (deudaIds.Count > 0)
+                foreach (var deuda in await db.Cobros.IgnoreQueryFilters(FiltrosDeDatos.TodasLasSucursales).Where(c => deudaIds.Contains(c.Id)).ToListAsync(t))
+                    deuda.ReabrirDeuda();
 
             // Lo vendido vuelve al stock.
             var productoIds = cobro.Lineas.Where(l => l.ProductoId is not null).Select(l => l.ProductoId!.Value).ToList();
@@ -357,6 +394,7 @@ public sealed class CobrosService(IAppDbContext db, INumeradorCobros numerador, 
         consulta = filtro.Estado switch
         {
             "anulados" => consulta.Where(c => c.Anulado),
+            "deudas" => consulta.Where(c => c.EsDeuda && !c.Anulado && c.Saldo > 0),
             "todos" => consulta,
             _ => consulta.Where(c => !c.Anulado),
         };
@@ -375,14 +413,40 @@ public sealed class CobrosService(IAppDbContext db, INumeradorCobros numerador, 
         var sucursales = await NombresSucursalesAsync(ct);
         var validos = cobros.Where(c => !c.Anulado).ToList();
         decimal Suma(MedioDePago m) => validos.SelectMany(c => c.Pagos).Where(p => p.Medio == m).Sum(p => p.Monto);
+        var efectivo = Suma(MedioDePago.Efectivo);
+        var qr = Suma(MedioDePago.Qr);
+        var tarjeta = Suma(MedioDePago.Tarjeta);
+        var deudasPendientes = validos.Where(c => c.DeudaPendiente).ToList();
         var totales = new TotalesVentasDto(
-            Suma(MedioDePago.Efectivo), Suma(MedioDePago.Qr), Suma(MedioDePago.Tarjeta), validos.Sum(c => c.Total),
-            validos.Count, cobros.Count(c => c.Anulado), validos.Sum(c => c.DescuentoMonto));
+            efectivo, qr, tarjeta, efectivo + qr + tarjeta,
+            validos.Count(c => !c.EsDeuda), cobros.Count(c => c.Anulado), validos.Sum(c => c.DescuentoMonto),
+            deudasPendientes.Sum(c => c.Saldo), deudasPendientes.Count);
 
-        return new HistorialVentasDto(desde, hasta, totales, cobros.Select(c => new CobroResumenDto(
-            c.Id, c.Numero, c.Fecha, c.AlumnoNombre, Detalle(c), c.Total,
-            string.Join(" + ", c.Pagos.OrderBy(p => p.Medio).Select(p => NombreMedio(p.Medio))),
-            c.UsuarioNombre, c.RequiereFactura, c.NumeroFactura, c.Anulado, c.SePuedeAnular(turnoAbierto), sucursales.GetValueOrDefault(c.SucursalId))).ToList());
+        return new HistorialVentasDto(desde, hasta, totales, cobros.Select(c => Resumen(c, turnoAbierto, sucursales)).ToList());
+    }
+
+    private static CobroResumenDto Resumen(Cobro c, TurnoCaja? turnoAbierto, Dictionary<Guid, string> sucursales)
+        => new(c.Id, c.Numero, c.Fecha, c.AlumnoNombre, Detalle(c), c.Total, Medios(c),
+            c.UsuarioNombre, c.RequiereFactura, c.NumeroFactura, c.Anulado, c.SePuedeAnular(turnoAbierto), sucursales.GetValueOrDefault(c.SucursalId),
+            c.EsDeuda, c.Saldo);
+
+    private static string Medios(Cobro c)
+        => c.EsDeuda ? (c.Saldo > 0 ? "Debe" : "Deuda pagada") : string.Join(" + ", c.Pagos.OrderBy(p => p.Medio).Select(p => NombreMedio(p.Medio)));
+
+    public async Task<IReadOnlyList<DeudaDto>> DeudasAsync(Guid? alumnoId, CancellationToken ct)
+    {
+        var consulta = db.Cobros.IgnoreQueryFilters(FiltrosDeDatos.TodasLasSucursales).AsNoTracking().Include(c => c.Lineas)
+            .Where(c => c.EsDeuda && !c.Anulado && c.Saldo > 0);
+        if (alumnoId is { } id) consulta = consulta.Where(c => c.AlumnoId == id);
+        var deudas = await consulta.OrderBy(c => c.Fecha).Take(1000).ToListAsync(ct);
+        var ids = deudas.Select(c => c.AlumnoId!.Value).Distinct().ToList();
+        var telefonos = await db.Alumnos.AsNoTracking().Where(a => ids.Contains(a.Id)).ToDictionaryAsync(a => a.Id, a => a.Telefono, ct);
+        var sucursales = await NombresSucursalesAsync(ct);
+        var ahora = fecha.Ahora;
+        return deudas.Select(c => new DeudaDto(
+            c.Id, c.Numero, c.Fecha, c.AlumnoId!.Value, c.AlumnoNombre ?? "", telefonos.GetValueOrDefault(c.AlumnoId!.Value),
+            Detalle(c), c.Saldo, Math.Max(0, (int)(ahora - c.Fecha).TotalDays), c.UsuarioNombre,
+            sucursales.Count > 1 ? sucursales.GetValueOrDefault(c.SucursalId) : null)).ToList();
     }
 
     // En el modo "todas" no hay una caja propia: nada se puede anular desde ahí.
@@ -397,7 +461,7 @@ public sealed class CobrosService(IAppDbContext db, INumeradorCobros numerador, 
             c.Lineas.OrderBy(l => l.Orden).ThenBy(l => l.Id).Select(l => new TicketLineaDto(l.Descripcion, l.Cantidad, l.PrecioUnitario, l.Subtotal, l.VigenciaDesde, l.VigenciaHasta, l.HorarioTexto)).ToList(),
             c.Subtotal, c.DescuentoMonto, c.DescuentoMotivo, c.Total,
             c.Pagos.OrderBy(p => p.Medio).Select(p => new PagoDto(p.Medio, p.Monto)).ToList(),
-            c.RequiereFactura, c.NumeroFactura, c.Anulado, c.MotivoAnulacion, c.SePuedeAnular(turnoAbierto), sucursal);
+            c.RequiereFactura, c.NumeroFactura, c.Anulado, c.MotivoAnulacion, c.SePuedeAnular(turnoAbierto), sucursal, c.EsDeuda, c.Saldo);
 
     private static string Detalle(Cobro c)
         => string.Join(", ", c.Lineas.Select(l => l.Cantidad > 1 ? $"{l.Cantidad}× {l.Descripcion}" : l.Descripcion));

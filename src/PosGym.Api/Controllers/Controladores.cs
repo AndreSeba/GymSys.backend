@@ -219,6 +219,10 @@ public sealed class CobrosController(ICobrosService cobros) : ControllerBase
     [HttpGet, Permiso(P.CajaOperar, P.VentasVer)]
     public Task<IReadOnlyList<CobroResumenDto>> DelDia([FromQuery] DateOnly? dia, CancellationToken ct) => cobros.DelDiaAsync(dia, ct);
 
+    // Deudas pendientes (de un alumno o de todos): las ve quien cobra o revisa pagos.
+    [HttpGet("deudas"), Permiso(P.CobrosCrear, P.VentasVer, P.AlumnosVer)]
+    public Task<IReadOnlyList<DeudaDto>> Deudas([FromQuery] Guid? alumnoId, CancellationToken ct) => cobros.DeudasAsync(alumnoId, ct);
+
     [HttpGet("historial"), Permiso(P.VentasVer)]
     public Task<HistorialVentasDto> Historial([FromQuery] DateOnly? desde, [FromQuery] DateOnly? hasta, [FromQuery] MedioDePago? medio,
         [FromQuery] string? estado, [FromQuery] string? q, CancellationToken ct)

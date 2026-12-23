@@ -301,6 +301,9 @@ internal sealed class CobroConfiguracion : IEntityTypeConfiguration<Cobro>
         b.HasIndex(x => new { x.SucursalId, x.Fecha });
         b.HasIndex(x => x.TurnoCajaId);
         b.HasIndex(x => x.AlumnoId);
+        // Deudas pendientes: se buscan seguido (barra lateral, cobrar, ficha).
+        b.HasIndex(x => new { x.GimnasioId, x.EsDeuda, x.Saldo }).HasFilter("es_deuda AND NOT anulado AND saldo > 0");
+        b.ToTable(t => t.HasCheckConstraint("ck_cobros_saldo", "saldo >= 0 AND saldo <= total"));
     }
 }
 
@@ -314,7 +317,11 @@ internal sealed class CobroLineaConfiguracion : IEntityTypeConfiguration<CobroLi
         // Sin clave foránea a horarios ni disciplinas: el historial no depende de que sigan existiendo.
         b.HasOne<Plan>().WithMany().HasForeignKey(x => x.PlanId).OnDelete(DeleteBehavior.Restrict);
         b.HasOne<Producto>().WithMany().HasForeignKey(x => x.ProductoId).OnDelete(DeleteBehavior.Restrict);
-        b.ToTable(t => t.HasCheckConstraint("ck_cobro_lineas_plan_o_producto", "(plan_id IS NULL) <> (producto_id IS NULL)"));
+        // Cada línea es exactamente una cosa: un plan, un producto o el pago de una deuda.
+        b.ToTable(t => t.HasCheckConstraint("ck_cobro_lineas_plan_o_producto",
+            "(plan_id IS NOT NULL)::int + (producto_id IS NOT NULL)::int + (deuda_cobro_id IS NOT NULL)::int = 1"));
+        b.HasOne<Cobro>().WithMany().HasForeignKey(x => x.DeudaCobroId).OnDelete(DeleteBehavior.Restrict);
+        b.HasIndex(x => x.DeudaCobroId);
     }
 }
 

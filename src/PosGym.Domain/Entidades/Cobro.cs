@@ -19,6 +19,8 @@ public enum TipoLinea
 {
     Plan,
     Producto,
+    // Pago de una deuda anterior: la plata entra en la caja del día en que se paga.
+    Deuda,
 }
 
 // Un cobro: una o más líneas (membresías y productos), un descuento opcional y uno o más pagos
@@ -52,6 +54,13 @@ public class Cobro : IPerteneceASucursal
     public string? NumeroFactura { get; private set; }
     public DateTimeOffset? FacturadoEn { get; private set; }
 
+    // Deuda: el plan se activó sin pagar. No entra plata a la caja; queda Saldo por cobrar hasta que otro cobro la paga.
+    public bool EsDeuda { get; private set; }
+    public decimal Saldo { get; private set; }
+    public DateTimeOffset? PagadoEn { get; private set; }
+    public Guid? PagadoConCobroId { get; private set; }
+    public bool DeudaPendiente => EsDeuda && !Anulado && Saldo > 0;
+
     public bool Anulado { get; private set; }
     public DateTimeOffset? AnuladoEn { get; private set; }
     public string? AnuladoPorNombre { get; private set; }
@@ -74,7 +83,8 @@ public class Cobro : IPerteneceASucursal
         Descuento? descuento,
         IReadOnlyCollection<(MedioDePago Medio, decimal Monto)> pagos,
         DatosFactura? factura,
-        DateTimeOffset ahora)
+        DateTimeOffset ahora,
+        bool dejarDeuda = false)
     {
         if (!turno.EstaAbierto) throw ExcepcionDeNegocio.Conflicto("La caja está cerrada. Ábrela para poder cobrar.");
         if (lineas.Count == 0) throw new ExcepcionDeNegocio("Agrega al menos un plan o producto.");
@@ -96,7 +106,8 @@ public class Cobro : IPerteneceASucursal
         for (var i = 0; i < cobro._lineas.Count; i++) cobro._lineas[i].Orden = i;
         cobro.Subtotal = Dinero.Redondear(lineas.Sum(l => l.Subtotal));
         cobro.AplicarDescuento(descuento);
-        cobro.RegistrarPagos(pagos);
+        if (dejarDeuda) cobro.DejarComoDeuda(alumno, pagos, factura);
+        else cobro.RegistrarPagos(pagos);
         cobro.AplicarDatosFactura(factura, alumno);
         return cobro;
     }
@@ -126,6 +137,38 @@ public class Cobro : IPerteneceASucursal
         Total = Subtotal - monto;
     }
 
+    // Solo planes, de un alumno, sin pagos ni factura (la factura se pide cuando paga).
+    private void DejarComoDeuda(Alumno? alumno, IReadOnlyCollection<(MedioDePago Medio, decimal Monto)> pagos, DatosFactura? factura)
+    {
+        if (alumno is null) throw new ExcepcionDeNegocio("Para dejar una deuda hay que elegir al alumno.");
+        if (_lineas.Any(l => l.Tipo != TipoLinea.Plan)) throw new ExcepcionDeNegocio("Solo los planes pueden quedar como deuda. Los productos se pagan en el momento.");
+        if (pagos.Any(p => p.Monto != 0)) throw new ExcepcionDeNegocio("Una deuda no lleva pagos: se paga completa después.");
+        if (factura is not null) throw new ExcepcionDeNegocio("La factura se pide cuando se paga la deuda.");
+        if (Total <= 0) throw new ExcepcionDeNegocio("No hay nada que deber: el total es cero.");
+        EsDeuda = true;
+        Saldo = Total;
+    }
+
+    // Otro cobro pagó la deuda completa.
+    public void MarcarDeudaPagada(Guid cobroId, DateTimeOffset ahora)
+    {
+        if (!EsDeuda) throw new ExcepcionDeNegocio($"El cobro N° {Numero} no es una deuda.");
+        if (Anulado) throw ExcepcionDeNegocio.Conflicto($"La deuda N° {Numero} está anulada.");
+        if (Saldo <= 0) throw ExcepcionDeNegocio.Conflicto($"La deuda N° {Numero} ya está pagada.");
+        Saldo = 0;
+        PagadoEn = ahora;
+        PagadoConCobroId = cobroId;
+    }
+
+    // Se anuló el cobro que la pagó: vuelve a quedar pendiente.
+    public void ReabrirDeuda()
+    {
+        if (!EsDeuda || Anulado) return;
+        Saldo = Total;
+        PagadoEn = null;
+        PagadoConCobroId = null;
+    }
+
     private void RegistrarPagos(IReadOnlyCollection<(MedioDePago Medio, decimal Monto)> pagos)
     {
         var validos = pagos.Where(p => p.Monto != 0).ToList();
@@ -152,13 +195,21 @@ public class Cobro : IPerteneceASucursal
 
     // Solo se anula dentro del mismo turno y con la caja abierta: un cierre ya impreso nunca cambia.
     // (Después del cierre, una devolución sería otro movimiento: pendiente.)
-    public bool SePuedeAnular(TurnoCaja? turnoAbierto) => !Anulado && turnoAbierto is { EstaAbierto: true } t && t.Id == TurnoCajaId;
+    // Una deuda sin pagar no movió plata: se puede anular con cualquier caja abierta. Una deuda ya pagada, no
+    // (primero se anula el cobro que la pagó).
+    public bool SePuedeAnular(TurnoCaja? turnoAbierto)
+        => !Anulado && turnoAbierto is { EstaAbierto: true } t
+           && (EsDeuda ? Saldo > 0 : t.Id == TurnoCajaId);
 
     public void Anular(TurnoCaja? turnoAbierto, string motivo, string usuarioNombre, DateTimeOffset ahora)
     {
         if (Anulado) throw ExcepcionDeNegocio.Conflicto("Este cobro ya estaba anulado.");
+        if (EsDeuda && Saldo <= 0)
+            throw ExcepcionDeNegocio.Conflicto("Esta deuda ya se pagó. Para anularla, primero anula el cobro con que se pagó.");
         if (!SePuedeAnular(turnoAbierto))
-            throw ExcepcionDeNegocio.Conflicto("Solo se puede anular un cobro del turno de caja abierto. Este turno ya se cerró.");
+            throw ExcepcionDeNegocio.Conflicto(EsDeuda
+                ? "Abre la caja para anular la deuda."
+                : "Solo se puede anular un cobro del turno de caja abierto. Este turno ya se cerró.");
         MotivoAnulacion = Texto.Requerido(motivo, "El motivo de la anulación", 200);
         Anulado = true;
         AnuladoEn = ahora;
@@ -182,6 +233,8 @@ public class CobroLinea
     public int Orden { get; internal set; }
     public Guid? PlanId { get; private set; }
     public Guid? ProductoId { get; private set; }
+    // Solo en líneas de pago de deuda: el cobro que quedó debiendo.
+    public Guid? DeudaCobroId { get; private set; }
     public string Descripcion { get; private set; } = string.Empty;
     public int Cantidad { get; private set; }
     public decimal PrecioUnitario { get; private set; }
@@ -289,6 +342,22 @@ public class CobroLinea
             Cantidad = clases,
             PrecioUnitario = precio,
             Subtotal = Dinero.Redondear(precio * clases),
+        };
+    }
+
+    public static CobroLinea DePagoDeDeuda(Cobro deuda)
+    {
+        if (!deuda.DeudaPendiente) throw ExcepcionDeNegocio.Conflicto($"El cobro N° {deuda.Numero} no tiene deuda pendiente.");
+        var planes = string.Join(", ", deuda.Lineas.Select(l => l.Descripcion));
+        var texto = $"Pago de deuda N° {deuda.Numero}: {planes}";
+        return new CobroLinea
+        {
+            Tipo = TipoLinea.Deuda,
+            DeudaCobroId = deuda.Id,
+            Descripcion = texto.Length <= 120 ? texto : texto[..120],
+            Cantidad = 1,
+            PrecioUnitario = deuda.Saldo,
+            Subtotal = deuda.Saldo,
         };
     }
 

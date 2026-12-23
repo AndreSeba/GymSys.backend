@@ -31,7 +31,7 @@ public sealed record MembresiaDto(
 
 public sealed record GuardarAlumnoDto(string Nombre, string? Ci, string? Telefono, string? Email, string? RazonSocial, string? Nit, string? Notas);
 
-public sealed record ResumenAlumnoDto(decimal TotalPagado, decimal TotalMembresias, decimal TotalProductos, int Pagos, DateTimeOffset AlumnoDesde, DateTimeOffset? UltimoPago);
+public sealed record ResumenAlumnoDto(decimal TotalPagado, decimal TotalMembresias, decimal TotalProductos, int Pagos, DateTimeOffset AlumnoDesde, DateTimeOffset? UltimoPago, decimal Debe = 0);
 
 // Ficha completa del alumno: sus datos, un resumen y todos sus cobros (incluidos los anulados, marcados).
 public sealed record AlumnoFichaDto(AlumnoDto Alumno, ResumenAlumnoDto Resumen, IReadOnlyList<CobroDetalleDto> Cobros);
@@ -96,12 +96,14 @@ public sealed class AlumnosService(IAppDbContext db, IFechaLocal fecha, ISesionA
         var validos = cobros.Where(c => !c.Anulado).ToList();
         var lineas = validos.SelectMany(c => c.Lineas).ToList();
         var resumen = new ResumenAlumnoDto(
-            validos.Sum(c => c.Total),
+            // Pagado: lo que realmente entró (una deuda cuenta cuando se paga, en el cobro que la paga).
+            validos.SelectMany(c => c.Pagos).Sum(p => p.Monto),
             lineas.Where(l => l.Tipo == TipoLinea.Plan).Sum(l => l.Subtotal),
             lineas.Where(l => l.Tipo == TipoLinea.Producto).Sum(l => l.Subtotal),
-            validos.Count,
+            validos.Count(c => !c.EsDeuda),
             alumno.CreadoEn,
-            validos.Count > 0 ? validos.Max(c => c.Fecha) : null);
+            validos.Count > 0 ? validos.Max(c => c.Fecha) : null,
+            validos.Where(c => c.DeudaPendiente).Sum(c => c.Saldo));
 
         return new AlumnoFichaDto(Mapear(alumno, fecha.Hoy, await Catalogo.PlanesService.NombresDisciplinasAsync(db, ct)), resumen, cobros.Select(c => CobrosService.MapearDetalle(c, turnoAbierto, sucursales.GetValueOrDefault(c.SucursalId))).ToList());
     }

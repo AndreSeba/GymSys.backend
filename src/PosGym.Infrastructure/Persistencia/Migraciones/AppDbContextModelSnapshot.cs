@@ -212,6 +212,10 @@ namespace PosGym.Infrastructure.Persistencia.Migraciones
                         .HasColumnType("numeric(12,2)")
                         .HasColumnName("descuento_valor");
 
+                    b.Property<bool>("EsDeuda")
+                        .HasColumnType("boolean")
+                        .HasColumnName("es_deuda");
+
                     b.Property<string>("FacturaNit")
                         .HasMaxLength(20)
                         .HasColumnType("character varying(20)")
@@ -248,9 +252,22 @@ namespace PosGym.Infrastructure.Persistencia.Migraciones
                         .HasColumnType("character varying(30)")
                         .HasColumnName("numero_factura");
 
+                    b.Property<Guid?>("PagadoConCobroId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("pagado_con_cobro_id");
+
+                    b.Property<DateTimeOffset?>("PagadoEn")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("pagado_en");
+
                     b.Property<bool>("RequiereFactura")
                         .HasColumnType("boolean")
                         .HasColumnName("requiere_factura");
+
+                    b.Property<decimal>("Saldo")
+                        .HasPrecision(12, 2)
+                        .HasColumnType("numeric(12,2)")
+                        .HasColumnName("saldo");
 
                     b.Property<decimal>("Subtotal")
                         .HasPrecision(12, 2)
@@ -302,7 +319,14 @@ namespace PosGym.Infrastructure.Persistencia.Migraciones
                         .IsUnique()
                         .HasDatabaseName("ix_cobros_sucursal_id_numero");
 
-                    b.ToTable("cobros", "posgym");
+                    b.HasIndex("GimnasioId", "EsDeuda", "Saldo")
+                        .HasDatabaseName("ix_cobros_gimnasio_id_es_deuda_saldo")
+                        .HasFilter("es_deuda AND NOT anulado AND saldo > 0");
+
+                    b.ToTable("cobros", "posgym", t =>
+                        {
+                            t.HasCheckConstraint("ck_cobros_saldo", "saldo >= 0 AND saldo <= total");
+                        });
                 });
 
             modelBuilder.Entity("PosGym.Domain.Entidades.CobroLinea", b =>
@@ -325,6 +349,10 @@ namespace PosGym.Infrastructure.Persistencia.Migraciones
                         .HasMaxLength(120)
                         .HasColumnType("character varying(120)")
                         .HasColumnName("descripcion");
+
+                    b.Property<Guid?>("DeudaCobroId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("deuda_cobro_id");
 
                     b.Property<Guid?>("DisciplinaId")
                         .HasColumnType("uuid")
@@ -381,6 +409,9 @@ namespace PosGym.Infrastructure.Persistencia.Migraciones
                     b.HasIndex("CobroId")
                         .HasDatabaseName("ix_cobro_lineas_cobro_id");
 
+                    b.HasIndex("DeudaCobroId")
+                        .HasDatabaseName("ix_cobro_lineas_deuda_cobro_id");
+
                     b.HasIndex("PlanId")
                         .HasDatabaseName("ix_cobro_lineas_plan_id");
 
@@ -389,7 +420,7 @@ namespace PosGym.Infrastructure.Persistencia.Migraciones
 
                     b.ToTable("cobro_lineas", "posgym", t =>
                         {
-                            t.HasCheckConstraint("ck_cobro_lineas_plan_o_producto", "(plan_id IS NULL) <> (producto_id IS NULL)");
+                            t.HasCheckConstraint("ck_cobro_lineas_plan_o_producto", "(plan_id IS NOT NULL)::int + (producto_id IS NOT NULL)::int + (deuda_cobro_id IS NOT NULL)::int = 1");
                         });
                 });
 
@@ -1392,6 +1423,12 @@ namespace PosGym.Infrastructure.Persistencia.Migraciones
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired()
                         .HasConstraintName("fk_cobro_lineas_cobros_cobro_id");
+
+                    b.HasOne("PosGym.Domain.Entidades.Cobro", null)
+                        .WithMany()
+                        .HasForeignKey("DeudaCobroId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_cobro_lineas_cobros_deuda_cobro_id");
 
                     b.HasOne("PosGym.Domain.Entidades.Plan", null)
                         .WithMany()

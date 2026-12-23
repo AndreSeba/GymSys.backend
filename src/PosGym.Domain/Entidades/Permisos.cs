@@ -10,6 +10,7 @@ public static class Permisos
     public const string CobrosCrear = "cobros.crear";
     public const string CobrosDescuento = "cobros.descuento";
     public const string CobrosAnular = "cobros.anular";
+    public const string CobrosDeuda = "cobros.deuda";
     public const string CajaOperar = "caja.operar";
     public const string CajaEgresos = "caja.egresos";
     public const string AlumnosVer = "alumnos.ver";
@@ -30,6 +31,7 @@ public static class Permisos
         new(CobrosCrear, "Cobros", "Cobrar", "Cobrar planes y productos (con la caja abierta)."),
         new(CobrosDescuento, "Cobros", "Aplicar descuentos", "Hacer descuentos en porcentaje o monto al cobrar."),
         new(CobrosAnular, "Cobros", "Anular cobros", "Anular un cobro del turno de caja abierto."),
+        new(CobrosDeuda, "Cobros", "Dejar deuda", "Activar un plan para pagarlo después: queda como deuda y entra a la caja el día que se paga."),
         new(CajaOperar, "Caja", "Abrir y cerrar caja", "Abrir el turno, ver sus totales e imprimir el cierre."),
         new(CajaEgresos, "Caja", "Registrar egresos", "Sacar efectivo de la caja para un gasto o un retiro, y anularlo en el mismo turno."),
         new(AlumnosVer, "Alumnos", "Ver alumnos", "Buscar alumnos y ver su ficha e historial."),
@@ -49,7 +51,7 @@ public static class Permisos
 
     // Lo que arranca teniendo el rol "Caja" de cada gimnasio nuevo (se puede cambiar).
     public static readonly IReadOnlyList<string> CajaPredeterminado =
-        [InicioVer, CobrosCrear, CobrosDescuento, CajaOperar, CajaEgresos, AlumnosVer, AlumnosEditar];
+        [InicioVer, CobrosCrear, CobrosDescuento, CobrosDeuda, CajaOperar, CajaEgresos, AlumnosVer, AlumnosEditar];
 
     public static bool Existe(string codigo) => Todos.Contains(codigo);
 }

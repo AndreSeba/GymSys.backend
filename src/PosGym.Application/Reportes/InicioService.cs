@@ -20,7 +20,10 @@ public sealed record InicioDto(
     bool CajaAbierta,
     IReadOnlyList<AlumnoDto> ProximosAVencer,
     IReadOnlyList<AlumnoDto> VencidosRecientes,
-    IReadOnlyList<ProductoStockDto> ProductosPorAgotarse);
+    IReadOnlyList<ProductoStockDto> ProductosPorAgotarse,
+    // Deudas pendientes de todo el gimnasio (la alumna puede pagar en cualquier sucursal).
+    int Deudas = 0,
+    decimal MontoDeudas = 0);
 
 public sealed record ProductoStockDto(Guid Id, string Nombre, int Stock, string? Sucursal = null);
 
@@ -55,6 +58,8 @@ public sealed class InicioService(IAppDbContext db, IFechaLocal fecha, ISesionAc
         var (inicioHoy, finHoy) = fecha.RangoDelDia(hoy);
         var (inicioMes, _) = fecha.RangoDelDia(new DateOnly(hoy.Year, hoy.Month, 1));
 
+        var deudas = await db.Cobros.IgnoreQueryFilters(FiltrosDeDatos.TodasLasSucursales).AsNoTracking()
+            .Where(c => c.EsDeuda && !c.Anulado && c.Saldo > 0).Select(c => c.Saldo).ToListAsync(ct);
         return new InicioDto(
             hoy,
             await IngresosAsync(inicioHoy, finHoy, ct),
@@ -68,7 +73,9 @@ public sealed class InicioService(IAppDbContext db, IFechaLocal fecha, ISesionAc
             sesion.SucursalId is not null && await db.TurnosCaja.AnyAsync(t => t.CerradoEn == null, ct),
             proximos.Select(a => AlumnosService.Mapear(a, hoy, disciplinas)).ToList(),
             recientes.Select(a => AlumnosService.Mapear(a, hoy, disciplinas)).ToList(),
-            await StockBajoAsync(ct));
+            await StockBajoAsync(ct),
+            deudas.Count,
+            deudas.Sum());
     }
 
     // En el modo "todas" se indica de qué sucursal es cada producto.
@@ -97,6 +104,6 @@ public sealed class InicioService(IAppDbContext db, IFechaLocal fecha, ISesionAc
         var efectivo = Suma(MedioDePago.Efectivo);
         var qr = Suma(MedioDePago.Qr);
         var tarjeta = Suma(MedioDePago.Tarjeta);
-        return new IngresosDto(efectivo, qr, tarjeta, efectivo + qr + tarjeta, await cobros.CountAsync(ct));
+        return new IngresosDto(efectivo, qr, tarjeta, efectivo + qr + tarjeta, await cobros.CountAsync(c => !c.EsDeuda, ct));
     }
 }

@@ -81,7 +81,8 @@ public sealed record ResumenDeCobros(decimal Efectivo, decimal Qr, decimal Tarje
     {
         var validos = cobros.Where(c => !c.Anulado).ToList();
         decimal Suma(MedioDePago medio) => validos.SelectMany(c => c.Pagos).Where(p => p.Medio == medio).Sum(p => p.Monto);
-        return new ResumenDeCobros(Suma(MedioDePago.Efectivo), Suma(MedioDePago.Qr), Suma(MedioDePago.Tarjeta), validos.Count);
+        // Una deuda no es un cobro de la caja: no trae plata (la trae el cobro que la paga).
+        return new ResumenDeCobros(Suma(MedioDePago.Efectivo), Suma(MedioDePago.Qr), Suma(MedioDePago.Tarjeta), validos.Count(c => !c.EsDeuda));
     }
 
     public decimal Total => Efectivo + Qr + Tarjeta;
